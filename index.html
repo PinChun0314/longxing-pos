@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>龍星餐廳・雙介面點餐與訂位系統 (v12 完成菜量統計功能)</title>
+<title>龍星餐廳・雙介面點餐與訂位系統 (v13 完成菜量統計功能)</title>
 <style>
   /* ==================== 基礎重設與變數 ==================== */
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -858,7 +858,7 @@
       </g>
     </svg>
     <span>龍星餐廳</span>
-    <span class="brand-badge">v12 完成菜量統計功能</span>
+    <span class="brand-badge">v13 完成菜量統計功能</span>
   </div>
   <div class="top-actions">
     <div class="seg-group" id="view-switch">
@@ -1339,6 +1339,20 @@
 
       this.updateStatusUI();
       createSnapshot('auto');
+      // 啟動時若已設定 Supabase 或區網模式，自動從雲端拉取最新資料
+      if (state.syncCfg.mode !== 'local') {
+        this.pullRemote(true);
+      }
+    },
+
+    getSupaHeaders(extra = {}) {
+      const key = String(state.syncCfg.supaKey || '').trim();
+      const headers = { 'apikey': key, ...extra };
+      // 新版 sb_publishable_ 金鑰不可放在 Authorization: Bearer，僅舊版 eyJ... (JWT) 需要
+      if (key.startsWith('eyJ')) {
+        headers['Authorization'] = `Bearer ${key}`;
+      }
+      return headers;
     },
 
     saveOrders(push = true) {
@@ -1365,22 +1379,23 @@
           const url = `${state.syncCfg.supaUrl.replace(/\/$/, '')}/rest/v1/kv_store?on_conflict=key`;
           const res = await fetch(url, {
             method: 'POST',
-            headers: {
+            headers: this.getSupaHeaders({
               'Content-Type': 'application/json',
-              'apikey': state.syncCfg.supaKey,
-              'Authorization': `Bearer ${state.syncCfg.supaKey}`,
               'Prefer': 'resolution=merge-duplicates'
-            },
+            }),
             body: JSON.stringify({ key, value: payload, updated_at: new Date().toISOString() })
           });
-          if (!res.ok) throw new Error('Supabase 寫入失敗');
+          if (!res.ok) {
+            const errTxt = await res.text().catch(() => '');
+            throw new Error(`HTTP ${res.status} ${errTxt.slice(0, 80)}`);
+          }
         } else if (state.syncCfg.mode === 'lan' && state.syncCfg.lanUrl) {
           const url = `${state.syncCfg.lanUrl.replace(/\/$/, '')}/api/${key}`;
           const res = await fetch(url, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
           });
-          if (!res.ok) throw new Error('區網寫入失敗');
+          if (!res.ok) throw new Error(`區網寫入失敗 (HTTP ${res.status})`);
         }
         state.lastSyncAt = new Date().toLocaleTimeString('zh-TW', { hour12: false });
         state.syncQueue = state.syncQueue.filter(q => q.key !== key);
@@ -1388,6 +1403,47 @@
       } catch (err) {
         state.syncQueue.push({ key, time: new Date().toLocaleTimeString('zh-TW', { hour12: false }) });
         this.saveSyncCfg();
+        showToast(`雲端寫入失敗：${err.message || err}`, 'warn');
+      }
+    },
+
+    async pullRemote(silent = false) {
+      if (state.syncCfg.mode === 'local') { if (!silent) showToast('目前為本機模式', 'info'); return; }
+      try {
+        if (state.syncCfg.mode === 'supabase' && state.syncCfg.supaUrl && state.syncCfg.supaKey) {
+          const base = state.syncCfg.supaUrl.replace(/\/$/, '');
+          const res = await fetch(`${base}/rest/v1/kv_store?select=key,value`, {
+            headers: this.getSupaHeaders()
+          });
+          if (!res.ok) {
+            const errTxt = await res.text().catch(() => '');
+            throw new Error(`HTTP ${res.status} ${errTxt.slice(0, 80)}`);
+          }
+          const rows = await res.json();
+          rows.forEach(r => {
+            if (r.key === 'orders' && Array.isArray(r.value)) state.orders = normalizeOrders(r.value);
+            if (r.key === 'menu' && r.value?.menu) {
+              state.categories = r.value.categories;
+              state.menu = r.value.menu;
+              if (Array.isArray(r.value.platterPlates) && r.value.platterPlates.length) {
+                state.platterPlates = r.value.platterPlates;
+              }
+            }
+          });
+        } else if (state.syncCfg.mode === 'lan' && state.syncCfg.lanUrl) {
+          const base = state.syncCfg.lanUrl.replace(/\/$/, '');
+          const [ro, rm] = await Promise.all([fetch(`${base}/api/orders`), fetch(`${base}/api/menu`)]);
+          if (ro.ok) { const o = await ro.json(); if (Array.isArray(o)) state.orders = normalizeOrders(o); }
+          if (rm.ok) { const m = await rm.json(); if (m?.menu) { state.categories = m.categories; state.menu = m.menu; } }
+        }
+        this.saveOrders(false); this.saveMenu(false);
+        state.lastSyncAt = new Date().toLocaleTimeString('zh-TW', { hour12: false });
+        state.syncQueue = [];
+        this.saveSyncCfg();
+        renderApp();
+        if (!silent) showToast('同步完成！');
+      } catch (e) {
+        showToast(`連線失敗：${e.message || e}`, 'warn');
       }
     },
 
@@ -2560,6 +2616,23 @@
       }
       const defQty = Math.max(1, Number(m.defaultQty || 1));
       const uLbl = shortUnit(m.unit);
+      if (m.mode === 'market' && Array.isArray(m.sizes) && m.sizes.length > 0) {
+        return `
+          <div class="dish-card">
+            <div>
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:4px; flex-wrap:wrap;">
+                ${stBadge(m.station)}
+                ${defQty > 1 ? `<span class="tag-pill" style="background:#dbeafe; color:#1d4ed8;">預設${defQty}${escHtml(uLbl)}</span>` : ''}
+                ${m.tag ? `<span class="tag-pill">${escHtml(m.tag)}</span>` : ''}
+              </div>
+              <div class="dish-name" style="margin-top:4px;">${escHtml(m.name)}</div>
+            </div>
+            <div class="var-row">
+              ${m.sizes.map(sz => `<button class="var-btn" style="color:#dc2626;" data-action="pos-add" data-mid="${m.id}" data-portion="${escHtml(sz)}">${escHtml(sz)} (時價)</button>`).join('')}
+            </div>
+          </div>
+        `;
+      }
       const priceLbl = m.mode === 'range' ? `${m.min}~${m.max}` : m.mode === 'market' ? '時價(點選)' : `${money(m.price)}/${m.unit||'份'}`;
       return `
         <div class="dish-card clickable" data-action="pos-add" data-mid="${m.id}">
@@ -2914,9 +2987,10 @@
     const qty = Math.max(1, Number(ctx.qty || 1));
     const uLbl = shortUnit(m.unit);
     const unitPrice = Number(ctx.val || 0);
+    const porBadge = ctx.portion ? `・${escHtml(ctx.portion)}` : '';
     openSubModal(`
       <div class="modal-header">
-        <h3 class="modal-title">${escHtml(m.name)}（${m.mode==='range'?`${m.min}~${m.max}元`:'時價'}）</h3>
+        <h3 class="modal-title">${escHtml(m.name)}${porBadge}（${m.mode==='range'?`${m.min}~${m.max}元`:'時價'}）</h3>
         <button class="modal-close" data-action="close-sub">✕</button>
       </div>
       <div class="modal-body-scroll" style="display:flex; flex-direction:column; gap:10px;">
@@ -3107,9 +3181,6 @@
           <button class="btn btn-xs ${state.printMode==='cold'?'btn-navy':''}" data-action="p-mode" data-m="cold">❄️ 冷菜</button>
           <button class="btn btn-xs ${state.printMode==='counter'?'btn-navy':''}" data-action="p-mode" data-m="counter">💰 櫃檯明細單</button>
           <span style="color:#cbd5e1;">|</span>
-          <button class="btn btn-xs ${state.printSort==='name'?'btn-blue':''}" data-action="p-sort" data-s="name">🔤 依菜名</button>
-          <button class="btn btn-xs ${state.printSort==='order'?'btn-blue':''}" data-action="p-sort" data-s="order">🔢 依點餐</button>
-          <span style="color:#cbd5e1;">|</span>
           <button class="btn btn-xs ${state.printSize==='sm'?'btn-amber':''}" data-action="p-size" data-sz="sm">標準</button>
           <button class="btn btn-xs ${state.printSize==='md'?'btn-amber':''}" data-action="p-size" data-sz="md">加大</button>
           <button class="btn btn-xs ${state.printSize==='lg'?'btn-amber':''}" data-action="p-size" data-sz="lg">特大</button>
@@ -3223,7 +3294,7 @@
                 </div>
                 <div>
                   <label style="font-size:12px; font-weight:800; color:#475569;">單桌定價 ($)</label>
-                  <input type="number" min="0" class="fc" style="width:100%;" value="${Number(cur.price || 0)}" data-action="adm-set-field" data-field="price" />
+                  <input type="number" min="0" step="10" class="fc" style="width:100%;" value="${Number(cur.price || 0)}" data-action="adm-set-field" data-field="price" />
                 </div>
                 <div>
                   <label style="font-size:12px; font-weight:800; color:#475569;">標籤說明</label>
@@ -3379,6 +3450,7 @@
     if (g('de-max')) ctx.max = Number(g('de-max').value || 0);
     if (g('de-presets')) ctx.presetsStr = g('de-presets').value;
     if (g('de-flavors')) ctx.flavorsStr = g('de-flavors').value;
+    if (g('de-sizes')) ctx.sizesStr = g('de-sizes').value;
 
     const varRows = document.querySelectorAll('[data-de-var-row]');
     if (varRows.length > 0) {
@@ -3417,7 +3489,7 @@
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
           <div>
             <label style="font-size:12px; font-weight:800; color:#475569;">單價 ($)</label>
-            <input id="de-price" type="number" min="0" class="fc" style="width:100%;" value="${Number(ctx.price || 0)}" />
+            <input id="de-price" type="number" min="0" step="10" class="fc" style="width:100%;" value="${Number(ctx.price || 0)}" />
           </div>
           <div>
             <label style="font-size:12px; font-weight:800; color:#475569;">計價單位（如：每份、每尾、瓶）</label>
@@ -3440,7 +3512,7 @@
           ${(ctx.variants || []).map((v, idx) => `
             <div data-de-var-row="${idx}" style="display:flex; gap:6px; align-items:center;">
               <input class="fc de-v-lbl" style="flex:1;" value="${escHtml(v.label)}" placeholder="規格（如：大、中、10尾）" />
-              <input type="number" min="0" class="fc de-v-prc" style="width:110px; text-align:right;" value="${Number(v.price || 0)}" placeholder="價格" />
+              <input type="number" min="0" step="10" class="fc de-v-prc" style="width:110px; text-align:right;" value="${Number(v.price || 0)}" placeholder="價格" />
               <button type="button" class="btn btn-xs btn-outline-red" data-action="de-del-var" data-idx="${idx}">✕</button>
             </div>
           `).join('')}
@@ -3451,11 +3523,11 @@
         <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-bottom:8px;">
           <div>
             <label style="font-size:12px; font-weight:800; color:#475569;">最低價 ($)</label>
-            <input id="de-min" type="number" min="0" class="fc" style="width:100%;" value="${Number(ctx.min || 0)}" />
+            <input id="de-min" type="number" min="0" step="10" class="fc" style="width:100%;" value="${Number(ctx.min || 0)}" />
           </div>
           <div>
             <label style="font-size:12px; font-weight:800; color:#475569;">最高價 ($)</label>
-            <input id="de-max" type="number" min="0" class="fc" style="width:100%;" value="${Number(ctx.max || 0)}" />
+            <input id="de-max" type="number" min="0" step="10" class="fc" style="width:100%;" value="${Number(ctx.max || 0)}" />
           </div>
           <div>
             <label style="font-size:12px; font-weight:800; color:#475569;">單位</label>
@@ -3479,6 +3551,13 @@
             <label style="font-size:12px; font-weight:800; color:#475569;">可選做法／口味（逗號分隔，選填）</label>
             <input id="de-flavors" class="fc" style="width:100%;" value="${escHtml(ctx.flavorsStr || '')}" placeholder="例如：薑絲,味噌,酸菜" />
           </div>
+        </div>
+        <div style="margin-top:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:4px;">
+            <label style="font-size:12px; font-weight:800; color:#475569;">份量規格（逗號分隔，選填，前台可直接點選）</label>
+            <button type="button" class="btn btn-xs" data-action="de-preset-sizes">套用 大/中/小</button>
+          </div>
+          <input id="de-sizes" class="fc" style="width:100%;" value="${escHtml(ctx.sizesStr || '')}" placeholder="例如：大,中,小" />
         </div>
         ${defQtyBlock}
       `;
@@ -4057,7 +4136,7 @@
         renderPosModal(true); showToast(`已加入 1 桌「${m.name}」`);
       } else if (m.mode === 'range' || m.mode === 'market') {
         const initNote = m.catId === 'cat_platter' && state.selectedPlatterPlate ? state.selectedPlatterPlate : '';
-        state.numpadCtx = { menuId: m.id, val: '', flavor: '', note: initNote, qty: defQty, qtyMode: defQMode };
+        state.numpadCtx = { menuId: m.id, val: '', flavor: '', note: initNote, qty: defQty, qtyMode: defQMode, portion: el.dataset.portion || '' };
         renderNumpadModal();
       } else {
         const portion = el.dataset.portion || m.unit || '份';
@@ -4119,8 +4198,9 @@
       const m = state.menu.find(x => x.id === state.numpadCtx.menuId);
       const price = Number(state.numpadCtx.val || 0);
       const qty = Math.max(1, Number(state.numpadCtx.qty || 1));
+      const portion = state.numpadCtx.portion || m.unit || '份';
       const note = [state.numpadCtx.flavor, state.numpadCtx.note].filter(Boolean).join(' ');
-      state.tempItems.push({ uid: uid('oi'), menuId: m.id, name: m.name, mode: price ? 'fixed' : 'market', price, qty, qtyMode: state.numpadCtx.qtyMode, portion: m.unit || '份', station: m.station, note });
+      state.tempItems.push({ uid: uid('oi'), menuId: m.id, name: m.name, mode: price ? 'fixed' : 'market', price, qty, qtyMode: state.numpadCtx.qtyMode, portion, station: m.station, note });
       closeSubModal(); renderPosModal(true); return;
     }
 
@@ -4389,7 +4469,33 @@
         min: Number(m.min || 0),
         max: Number(m.max || 0),
         presetsStr: Array.isArray(m.presets) ? m.presets.join(',') : '',
-        flavorsStr: Array.isArray(m.flavors) ? m.flavors.join(',') : ''
+        flavorsStr: Array.isArray(m.flavors) ? m.flavors.join(',') : '',
+        sizesStr: Array.isArray(m.sizes) ? m.sizes.join(',') : ''
+      };
+      renderDishEditorModal();
+      return;
+    }
+    if (act === 'adm-new-dish') {
+      const defaultCat = (state.adminCatFilter !== 'all' && state.adminCatFilter !== 'cat_set') ? state.adminCatFilter : 'cat_fish';
+      const catObj = state.categories.find(c => c.id === defaultCat);
+      state.dishEditCtx = {
+        isNew: true,
+        id: uid('m'),
+        catId: defaultCat,
+        name: '',
+        station: catObj?.defaultStation === 'cold' ? 'cold' : 'hot',
+        tag: '',
+        available: true,
+        mode: 'fixed',
+        price: 380,
+        unit: '份',
+        defaultQty: 1,
+        variants: [{ label: '大', price: 480 }, { label: '中', price: 380 }],
+        min: 500,
+        max: 800,
+        presetsStr: '',
+        flavorsStr: '',
+        sizesStr: ''
       };
       renderDishEditorModal();
       return;
@@ -4463,6 +4569,12 @@
       renderDishEditorModal();
       return;
     }
+    if (act === 'de-preset-sizes' && state.dishEditCtx) {
+      syncDishEditorFromDom();
+      state.dishEditCtx.sizesStr = '大,中,小';
+      renderDishEditorModal();
+      return;
+    }
     if (act === 'de-save' && state.dishEditCtx) {
       syncDishEditorFromDom();
       const ctx = state.dishEditCtx;
@@ -4500,6 +4612,8 @@
         dishObj.unit = (ctx.unit || '').trim() || '份';
         dishObj.defaultQty = Math.max(1, Number(ctx.defaultQty || 1));
         dishObj.flavors = String(ctx.flavorsStr || '')
+          .split(/[,，、]+/).map(x => x.trim()).filter(Boolean);
+        dishObj.sizes = String(ctx.sizesStr || '')
           .split(/[,，、]+/).map(x => x.trim()).filter(Boolean);
       }
 
@@ -4691,52 +4805,17 @@
       state.syncCfg.mode = 'supabase';
       state.syncCfg.supaUrl = document.getElementById('s-url').value.trim();
       state.syncCfg.supaKey = document.getElementById('s-key').value.trim();
-      DataSyncEngine.saveSyncCfg(); showToast('已啟用 Supabase 雲端模式'); return;
+      DataSyncEngine.saveSyncCfg();
+      showToast('已啟用 Supabase 雲端模式，正在同步...');
+      DataSyncEngine.pullRemote(false);
+      return;
     }
-    if (act === 'sync-save-lan') {
-      state.syncCfg.mode = 'lan';
-      state.syncCfg.lanUrl = document.getElementById('s-lan').value.trim();
-      DataSyncEngine.saveSyncCfg(); showToast('已啟用區網主機模式'); return;
-    }
-    if (act === 'sync-local') { state.syncCfg.mode = 'local'; DataSyncEngine.saveSyncCfg(); renderSyncModal(); showToast('已切回本機模式', 'info'); return; }
-    if (act === 'sync-pull') { DataSyncEngine.pullRemote(); return; }
-    if (act === 'copy-sql') { copyText(SUPA_SQL); return; }
-    if (act === 'dl-sql') { downloadFile('supabase_schema.sql', SUPA_SQL); return; }
-    if (act === 'dl-server') { downloadFile('server.js', LAN_SERVER_JS); return; }
-    if (act === 'dl-bat') { downloadFile('啟動區網伺服器.bat', LAN_BAT); return; }
   });
 
-  // 全域 change 事件委派（處理所有下拉選單、勾選框與數值變更）
   document.addEventListener('change', (e) => {
     const el = e.target.closest('[data-action]');
     if (!el) return;
     const act = el.dataset.action;
-
-    // 0. 匯入 JSON 備份檔案還原
-    if (act === 'adm-import-json-file') {
-      const file = el.files && el.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        try {
-          const parsed = JSON.parse(String(reader.result || '{}'));
-          if (Array.isArray(parsed.categories)) state.categories = parsed.categories;
-          if (Array.isArray(parsed.menu)) state.menu = parsed.menu;
-          if (Array.isArray(parsed.platterPlates) && parsed.platterPlates.length) state.platterPlates = parsed.platterPlates;
-          if (Array.isArray(parsed.orders)) state.orders = normalizeOrders(parsed.orders);
-          DataSyncEngine.saveMenu();
-          DataSyncEngine.saveOrders();
-          renderApp();
-          renderAdminModal();
-          showToast('JSON 備份還原成功！');
-        } catch (err) {
-          showToast('JSON 檔案格式錯誤，無法還原', 'warn');
-        }
-      };
-      reader.readAsText(file);
-      el.value = '';
-      return;
-    }
 
     // 1. 後台菜色管理：分類篩選下拉選單
     if (act === 'adm-cat-f') {
@@ -4864,6 +4943,32 @@
           el.value = c.name;
         }
       }
+      return;
+    }
+
+    // 10. 後台備份還原：匯入 JSON 備份檔
+    if (act === 'adm-import-json-file') {
+      const file = el.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const data = JSON.parse(String(reader.result || '{}'));
+          if (Array.isArray(data.categories)) state.categories = data.categories;
+          if (Array.isArray(data.menu)) state.menu = data.menu;
+          if (Array.isArray(data.platterPlates) && data.platterPlates.length) state.platterPlates = data.platterPlates;
+          if (Array.isArray(data.orders)) state.orders = normalizeOrders(data.orders);
+          DataSyncEngine.saveMenu();
+          DataSyncEngine.saveOrders();
+          renderApp();
+          renderAdminModal();
+          showToast('JSON 備份匯入還原成功！');
+        } catch (err) {
+          showToast('JSON 格式錯誤，無法匯入', 'warn');
+        }
+        el.value = '';
+      };
+      reader.readAsText(file, 'utf-8');
       return;
     }
   });
