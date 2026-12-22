@@ -1970,7 +1970,7 @@
           <div style="display:flex; flex-wrap:wrap; gap:6px;">
             <button class="btn btn-blue" data-action="open-overview">🗺️ 當日桌位總覽圖</button>
             <button class="btn btn-amber" data-action="open-admin">⚙️ 菜單管理後台</button>
-            <button class="btn" data-action="ask-reset">↺ 重設範例</button>
+            <button class="btn" data-action="refresh-page">🔄 重新整理</button>
           </div>
         </div>
 
@@ -3927,6 +3927,15 @@
     if (act === 'do-del-order') {
       state.orders = state.orders.filter(x => x.id !== el.dataset.id);
       DataSyncEngine.saveOrders(); closeSubModal(); renderApp(); showToast('已刪除', 'warn'); return;
+    }
+    if (act === 'refresh-page') {
+      if (state.syncCfg.mode !== 'local') {
+        DataSyncEngine.pullRemote(false);
+      } else {
+        renderApp();
+        showToast('已重新整理畫面', 'info');
+      }
+      return;
     }
     if (act === 'ask-reset') {
       openSubModal(`
