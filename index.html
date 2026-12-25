@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>龍星餐廳・雙介面點餐與訂位系統 (v15 改用 Firebase)</title>
+<title>龍星餐廳・雙介面點餐與訂位系統 (v16 水池桌分內外)</title>
 <style>
   /* ==================== 基礎重設與變數 ==================== */
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -858,7 +858,7 @@
       </g>
     </svg>
     <span>龍星餐廳</span>
-    <span class="brand-badge">v15 改用 Firebase</span>
+    <span class="brand-badge">v16 水池桌分內外</span>
   </div>
   <div class="top-actions">
     <div class="seg-group" id="view-switch">
@@ -939,6 +939,7 @@
   const KEY_FONT   = 'longxing_font_v7';
   const KEY_MFONT  = 'longxing_mfont_v7';
   const KEY_PRINT_SIZE = 'longxing_print_size_v7';
+  const KEY_POOL_SPLIT = 'longxing_pool_split_v15';
   const KEY_AUTH   = 'longxing_auth_v12';
   const DEFAULT_PASSCODE = '3399'; // 店內預設通行密碼，可自行修改
   function getTodayRoc() {
@@ -1027,6 +1028,12 @@
     '35':{x:452,y:505,r:42}, '34':{x:452,y:602,r:42}, '33':{x:452,y:698,r:42}, '32':{x:452,y:794,r:42},
     '52':{x:560,y:552,r:42}, '51':{x:560,y:650,r:42},
     'D':{x:610,y:855,r:42}, 'C':{x:718,y:882,r:42}, 'B':{x:568,y:952,r:42}, 'A':{x:676,y:970,r:42}
+  };
+
+  // 水池拆分模式：將「水池」拆成「水內」「水外」兩個獨立桌位
+  const SVG_POOL_SPLIT = {
+    '水內': { x: 64, y: 645, r: 40 },
+    '水外': { x: 148, y: 645, r: 40 }
   };
 
   // 13 大分類（僅分 hot / cold，無吧台；含預設 qtyMode）
@@ -1162,6 +1169,7 @@
     mapScope: 'session',
     overviewPeriod: 'dinner',
     floor: 'B1', // B1 | 1F | 2F
+    poolSplitMap: {}, // { '115-12-24_lunch': true } 依日期+場次記住水池是否拆分
 
     // 點餐狀態
     posCat: 'cat_set',
@@ -1207,6 +1215,21 @@
     syncQueue: [],
     lastSyncAt: ''
   };
+
+  function getPoolSplitKey(date, scope) {
+    return `${date}_${scope === 'allday' ? 'allday' : scope}`;
+  }
+
+  function isPoolSplit(date, scope) {
+    return !!state.poolSplitMap[getPoolSplitKey(date, scope)];
+  }
+
+  function togglePoolSplit(date, scope) {
+    const key = getPoolSplitKey(date, scope);
+    state.poolSplitMap[key] = !state.poolSplitMap[key];
+    try { localStorage.setItem(KEY_POOL_SPLIT, JSON.stringify(state.poolSplitMap)); } catch (e) {}
+    return state.poolSplitMap[key];
+  }
 
   function normalizeOrders(list) {
     return (list || []).map(o => ({
@@ -1289,6 +1312,11 @@
 
   const DataSyncEngine = {
     init() {
+      try {
+        const ps = JSON.parse(localStorage.getItem(KEY_POOL_SPLIT) || '{}');
+        if (ps && typeof ps === 'object') state.poolSplitMap = ps;
+      } catch (e) {}
+
       try {
         const s = JSON.parse(localStorage.getItem(KEY_SYNC) || '{}');
         if (s.cfg) state.syncCfg = { ...state.syncCfg, ...s.cfg };
@@ -1458,7 +1486,7 @@
   // 4. 日期、時段與通用小工具
   // =========================================================================
   const TABLE_SORT_ORDER = [
-    '水池',
+    '水池', '水內', '水外',
     '2', '3', '4', '5', '6', '7',
     '11', '12', '13',
     '22', '23', '24', '25', '26', '27', '28',
@@ -1939,7 +1967,7 @@
                 <input class="c-inp r-name" style="font-weight:900;" value="${escHtml(o.name)}" />
                 ${badges.length ? `<div class="row-badges">${badges.join('')}</div>` : ''}
               </td>
-              <td><input type="number" min="0" class="c-inp r-budget" style="text-align:right; font-weight:800;" value="${o.budget || ''}" /></td>
+              <td><input type="number" min="0" step="1000" class="c-inp r-budget" style="text-align:right; font-weight:800;" value="${o.budget || ''}" /></td>
               <td><input type="number" min="1" class="c-inp r-tables" style="text-align:center; font-weight:900;" value="${o.tablesCount}" /></td>
               <td><input type="number" min="0" class="c-inp r-guests" style="text-align:center; font-weight:800;" value="${o.guests}" /></td>
               <td><button class="tbl-btn" style="width:100%;" data-action="save-row" data-id="${o.id}">儲存</button></td>
@@ -1992,7 +2020,7 @@
                 <th style="width:195px;">日期</th>
                 <th style="width:128px;">時間</th>
                 <th style="min-width:175px;">客戶姓名</th>
-                <th style="width:132px;">預算</th>
+                <th style="width:108px;">預算</th>
                 <th style="width:66px;">桌數</th>
                 <th style="width:66px;">人數</th>
                 <th style="width:66px;">儲存</th>
@@ -2012,7 +2040,7 @@
                   <select id="n-h" class="c-sel">${makeOpts(9,22,11,true)}</select><span class="g-colon">:</span><select id="n-min" class="c-sel">${makeMinOpts('00')}</select>
                 </td>
                 <td><input id="n-name" class="c-inp" placeholder="輸入客戶姓名..." /></td>
-                <td><input id="n-budget" type="number" min="0" class="c-inp" style="text-align:right;" value="" /></td>
+                <td><input id="n-budget" type="number" min="0" step="1000" class="c-inp" style="text-align:right;" value="" /></td>
                 <td><input id="n-tables" type="number" min="1" class="c-inp" style="text-align:center;" value="1" /></td>
                 <td><input id="n-guests" type="number" min="0" class="c-inp" style="text-align:center;" value="10" /></td>
                 <td><button class="tbl-btn" style="width:100%; background:#0f172a; color:#fff;" data-action="add-order">新增</button></td>
@@ -2081,12 +2109,14 @@
       `;
     } else if (state.mobileTab === 'tables') {
       const occ = getOccupiedMap(state.filterDate, state.overviewPeriod, null);
+      const splitPool = isPoolSplit(state.filterDate, state.overviewPeriod);
       content = `
         <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px; margin-bottom:10px;">
           <div style="display:flex; gap:4px; flex-wrap:wrap;">
-            <button class="btn btn-xs ${state.floor==='B1'?'btn-amber':''}" data-action="set-floor" data-floor="B1">B1 (30桌)</button>
+            <button class="btn btn-xs ${state.floor==='B1'?'btn-amber':''}" data-action="set-floor" data-floor="B1">B1 (${splitPool?'31':'30'}桌)</button>
             <button class="btn btn-xs ${state.floor==='1F'?'btn-amber':''}" data-action="set-floor" data-floor="1F">1F (13桌)</button>
             <button class="btn btn-xs ${state.floor==='2F'?'btn-amber':''}" data-action="set-floor" data-floor="2F">2F (14桌)</button>
+            ${state.floor==='B1' ? `<button class="btn btn-xs ${splitPool?'btn-blue':''}" data-action="toggle-pool-split" data-date="${escHtml(state.filterDate)}" data-scope="${state.overviewPeriod}">${splitPool?'水池:已拆(水內/水外)':'水池:合併'}</button>` : ''}
           </div>
           <div style="display:flex; gap:4px;">
             <button class="btn btn-xs ${state.overviewPeriod==='lunch'?'btn-navy':''}" data-action="set-overview-p" data-p="lunch">午場</button>
@@ -2095,7 +2125,7 @@
           </div>
         </div>
         <div style="background:#fff; border-radius:12px; padding:8px; border:1px solid #cbd5e1;">
-          ${buildFloorSvg(occ, [], false, state.floor)}
+          ${buildFloorSvg(occ, [], false, state.floor, splitPool)}
         </div>
       `;
     } else if (state.mobileTab === 'soldout') {
@@ -2200,6 +2230,26 @@
         map[t].push({ name: o.name, time: o.time });
       });
     });
+    // 防撞桌保護：「水池」與「水內／水外」互斥
+    const addBlock = (target, srcList, label) => {
+      if (!srcList || !srcList.length) return;
+      if (!map[target]) map[target] = [];
+      srcList.forEach(oc => {
+        map[target].push({ name: `${label}:${oc.name}`, time: oc.time, blocked: true });
+      });
+    };
+    if (map['水池'] && map['水池'].length) {
+      addBlock('水內', map['水池'], '水池已訂');
+      addBlock('水外', map['水池'], '水池已訂');
+    }
+    if ((map['水內'] && map['水內'].some(x => !x.blocked)) || (map['水外'] && map['水外'].some(x => !x.blocked))) {
+      const src = [
+        ...(map['水內'] || []).filter(x => !x.blocked).map(x => ({ name: `水內:${x.name}`, time: x.time, blocked: true })),
+        ...(map['水外'] || []).filter(x => !x.blocked).map(x => ({ name: `水外:${x.name}`, time: x.time, blocked: true }))
+      ];
+      if (!map['水池']) map['水池'] = [];
+      map['水池'].push(...src);
+    }
     Object.keys(map).forEach(t => {
       map[t].sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
     });
@@ -2253,7 +2303,7 @@
     `;
   }
 
-  function buildFloorSvg(occMap, selected, interactive = true, floor = state.floor) {
+  function buildFloorSvg(occMap, selected, interactive = true, floor = state.floor, splitPool = false) {
     if (floor === '2F') {
       const circles2f = Object.entries(SVG_TABLES_2F).map(([tNo, p]) => {
         const isSel = selected.includes(tNo);
@@ -2344,12 +2394,18 @@
       `;
     }
 
-    const circles = Object.entries(SVG_TABLES).map(([tNo, p]) => {
+    const activeB1Tables = { ...SVG_TABLES };
+    if (splitPool) {
+      delete activeB1Tables['水池'];
+      Object.assign(activeB1Tables, SVG_POOL_SPLIT);
+    }
+
+    const circles = Object.entries(activeB1Tables).map(([tNo, p]) => {
       const isSel = selected.includes(tNo);
       const occ = occMap[tNo];
       return `
         <g style="${interactive?'cursor:pointer;':''}" ${interactive ? `data-action="pick-table" data-table="${tNo}"` : ''}>
-          ${renderSvgTableLabels(tNo, p, occ, isSel, p.r > 45 ? 24 : 20)}
+          ${renderSvgTableLabels(tNo, p, occ, isSel, (tNo === '水內' || tNo === '水外') ? 19 : (p.r > 45 ? 24 : 20))}
         </g>
       `;
     }).join('');
@@ -2378,10 +2434,14 @@
     if (!o) return;
     const scope = state.mapScope === 'allday' ? 'allday' : getSession(o.time);
     const occ = getOccupiedMap(o.date, scope, o.id);
-    const zones = state.floor === '1F' ? TABLE_ZONES_1F : state.floor === '2F' ? TABLE_ZONES_2F : TABLE_ZONES;
+    const splitPool = isPoolSplit(o.date, scope);
+    const baseZones = state.floor === '1F' ? TABLE_ZONES_1F : state.floor === '2F' ? TABLE_ZONES_2F : TABLE_ZONES;
+    const zones = state.floor === 'B1' && splitPool
+      ? baseZones.map(z => z.id === 'wall' ? { ...z, name: 'L型靠牆區 (2~7、水內/水外)', tables: ['2','3','4','5','6','7','水內','水外'] } : z)
+      : baseZones;
 
     const bodyHtml = mode === 'map'
-      ? buildFloorSvg(occ, state.tempTables, true, state.floor)
+      ? buildFloorSvg(occ, state.tempTables, true, state.floor, splitPool)
       : zones.map(z => `
           <div style="background:#fff; border:1px solid #cbd5e1; border-radius:10px; padding:10px; margin-bottom:10px;">
             <div style="font-size:12.5px; font-weight:900; color:#475569; margin-bottom:6px;">${z.name}</div>
@@ -2415,10 +2475,11 @@
           <h3 class="modal-title">${mode==='map'?'🗺️ 地圖排桌':'🪑 表格排桌'}：${escHtml(o.name)}（${o.tablesCount} 桌）</h3>
           <div style="font-size:12px; color:#fde68a;">民國 ${escHtml(o.date)} ${escHtml(o.time)}｜已選：${state.tempTables.join(', ') || '無'}</div>
         </div>
-        <div style="display:flex; gap:5px; align-items:center;">
-          <button class="btn btn-xs ${state.floor==='B1'?'btn-amber':''}" data-action="set-floor" data-floor="B1" data-mode="${mode}">B1 (30桌)</button>
+        <div style="display:flex; gap:5px; align-items:center; flex-wrap:wrap;">
+          <button class="btn btn-xs ${state.floor==='B1'?'btn-amber':''}" data-action="set-floor" data-floor="B1" data-mode="${mode}">B1 (${splitPool?'31':'30'}桌)</button>
           <button class="btn btn-xs ${state.floor==='1F'?'btn-amber':''}" data-action="set-floor" data-floor="1F" data-mode="${mode}">1F (13桌)</button>
           <button class="btn btn-xs ${state.floor==='2F'?'btn-amber':''}" data-action="set-floor" data-floor="2F" data-mode="${mode}">2F (14桌)</button>
+          ${state.floor==='B1' ? `<button class="btn btn-xs ${splitPool?'btn-blue':''}" data-action="toggle-pool-split" data-date="${escHtml(o.date)}" data-scope="${scope}" data-mode="${mode}">${splitPool?'水池:已拆(水內/水外)':'水池:合併'}</button>` : ''}
           <button class="modal-close" data-action="close-modal">✕</button>
         </div>
       </div>
@@ -2435,15 +2496,20 @@
 
   function renderOverviewModal() {
     const occ = getOccupiedMap(state.filterDate, state.overviewPeriod, null);
-    const floorTables = state.floor === '1F' ? Object.keys(SVG_TABLES_1F) : state.floor === '2F' ? Object.keys(SVG_TABLES_2F) : Object.keys(SVG_TABLES);
-    const floorOccCount = floorTables.filter(t => !!occ[t]).length;
+    const splitPool = isPoolSplit(state.filterDate, state.overviewPeriod);
+    const b1Keys = splitPool ? [...Object.keys(SVG_TABLES).filter(k => k !== '水池'), '水內', '水外'] : Object.keys(SVG_TABLES);
+    const floorTables = state.floor === '1F' ? Object.keys(SVG_TABLES_1F) : state.floor === '2F' ? Object.keys(SVG_TABLES_2F) : b1Keys;
+    const floorOccCount = floorTables.filter(t => occ[t] && occ[t].some(x => !x.blocked)).length;
+    const totalCap = splitPool ? 58 : 57;
+    const totalOcc = Object.keys(occ).filter(t => occ[t] && occ[t].some(x => !x.blocked)).length;
     openModal(`
       <div class="modal-header">
         <h3 class="modal-title">🗺️ 當日桌位總覽圖（民國 ${escHtml(state.filterDate)}）</h3>
         <div style="display:flex; flex-wrap:wrap; gap:5px; align-items:center;">
-          <button class="btn btn-xs ${state.floor==='B1'?'btn-amber':''}" data-action="set-floor" data-floor="B1" data-overview="1">B1 (30桌)</button>
+          <button class="btn btn-xs ${state.floor==='B1'?'btn-amber':''}" data-action="set-floor" data-floor="B1" data-overview="1">B1 (${splitPool?'31':'30'}桌)</button>
           <button class="btn btn-xs ${state.floor==='1F'?'btn-amber':''}" data-action="set-floor" data-floor="1F" data-overview="1">1F (13桌)</button>
           <button class="btn btn-xs ${state.floor==='2F'?'btn-amber':''}" data-action="set-floor" data-floor="2F" data-overview="1">2F (14桌)</button>
+          ${state.floor==='B1' ? `<button class="btn btn-xs ${splitPool?'btn-blue':''}" data-action="toggle-pool-split" data-date="${escHtml(state.filterDate)}" data-scope="${state.overviewPeriod}" data-overview="1">${splitPool?'水池:已拆(水內/水外)':'水池:合併'}</button>` : ''}
           <span style="color:#475569;">|</span>
           <button class="btn btn-xs ${state.overviewPeriod==='lunch'?'btn-amber':''}" data-action="set-overview-p" data-p="lunch">午場</button>
           <button class="btn btn-xs ${state.overviewPeriod==='dinner'?'btn-amber':''}" data-action="set-overview-p" data-p="dinner">晚場</button>
@@ -2451,9 +2517,9 @@
           <button class="modal-close" data-action="close-modal">✕</button>
         </div>
       </div>
-      <div class="modal-body-scroll" style="background:#f1f5f9;">${buildFloorSvg(occ, [], false, state.floor)}</div>
+      <div class="modal-body-scroll" style="background:#f1f5f9;">${buildFloorSvg(occ, [], false, state.floor, splitPool)}</div>
       <div class="modal-footer">
-        <strong>${state.floor} 已訂桌數：${floorOccCount} / ${floorTables.length} 桌（全館共 ${Object.keys(occ).length} / 57 桌）</strong>
+        <strong>${state.floor} 已訂桌數：${floorOccCount} / ${floorTables.length} 桌（全館共 ${totalOcc} / ${totalCap} 桌）</strong>
         <button class="btn btn-navy" data-action="close-modal">關閉</button>
       </div>
     `, '780px');
@@ -2910,7 +2976,7 @@
 
         <div class="m-field-group">
           <label class="m-field-label">💰 預算金額（元）</label>
-          <input id="mf-budget" type="number" min="0" class="fc" placeholder="可留空" value="${budget > 0 ? budget : ''}" />
+          <input id="mf-budget" type="number" min="0" step="1000" class="fc" placeholder="可留空" value="${budget > 0 ? budget : ''}" />
         </div>
 
         <div class="m-field-group">
@@ -3344,7 +3410,6 @@
             <input type="file" accept=".json,application/json" style="display:none;" data-action="adm-import-json-file" />
           </label>
           <button class="btn btn-amber" data-action="adm-create-snap">📸 立即建立快照</button>
-          <button class="btn btn-outline-red" data-action="adm-reset-menu">↺ 重置為龍星 183 道預設菜單</button>
         </div>
         <div style="background:#fff; border:1.5px solid #cbd5e1; border-radius:10px; padding:12px;">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
@@ -3587,7 +3652,7 @@
   // 12. 連線設定彈窗（方案 A Supabase + 預留方案 B 區網主機）
   // =========================================================================
   const SUPA_SQL = `create table if not exists kv_store (\n  key text primary key,\n  value jsonb not null,\n  updated_at timestamptz default now()\n);\nalter table kv_store enable row level security;\ncreate policy "allow_all" on kv_store for all using (true) with check (true);`;
-  const LAN_SERVER_JS = `// 零相依 Node.js 區網主機 (執行: node server.js)\nconst http = require('http'), fs = require('fs');\nconst DB = './longxing_db.json';\nlet data = fs.existsSync(DB) ? JSON.parse(fs.readFileSync(DB,'utf8')) : { orders:[], menu:null };\nhttp.createServer((req,res)=>{\n  res.setHeader('Access-Control-Allow-Origin','*');\n  res.setHeader('Access-Control-Allow-Headers','Content-Type');\n  if(req.method==='OPTIONS') return res.end();\n  const key = req.url.replace('/api/','');\n  if(req.method==='GET') return res.end(JSON.stringify(data[key]||null));\n  let b=''; req.on('data',c=>b+=c); req.on('end',()=>{\n    data[key]=JSON.parse(b); fs.writeFileSync(DB,JSON.stringify(data)); res.end('{"ok":true}');\n  });\n}).listen(3000, ()=>console.log('龍星區網主機已啟動: http://0.0.0.0:3000'));`;
+  const LAN_SERVER_JS = `// 零相依 Node.js 區網主機 (雙擊 啟動區網伺服器.bat 執行)\n// 將 index.html (或 longxing_pos.html) 放在同資料夾，手機 Safari 直接開 http://電腦IP:3000\nconst http = require('http'), fs = require('fs'), path = require('path');\nconst DB = path.join(__dirname, 'longxing_db.json');\nlet data = fs.existsSync(DB) ? JSON.parse(fs.readFileSync(DB, 'utf8')) : { orders: [], menu: null };\nhttp.createServer((req, res) => {\n  res.setHeader('Access-Control-Allow-Origin', '*');\n  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');\n  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');\n  if (req.method === 'OPTIONS') return res.end();\n  if (req.url === '/' || req.url.startsWith('/?')) {\n    const f = ['index.html', 'longxing_pos.html'].map(n => path.join(__dirname, n)).find(p => fs.existsSync(p));\n    if (f) { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(fs.readFileSync(f)); }\n    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });\n    return res.end('找不到 index.html 或 longxing_pos.html，請將 HTML 檔案放在 server.js 同資料夾內');\n  }\n  if (req.url.startsWith('/api/')) {\n    const key = req.url.replace('/api/', '').split('?')[0];\n    res.setHeader('Content-Type', 'application/json; charset=utf-8');\n    if (req.method === 'GET') return res.end(JSON.stringify(data[key] ?? null));\n    let b = ''; req.on('data', c => b += c); req.on('end', () => {\n      try { data[key] = JSON.parse(b); fs.writeFileSync(DB, JSON.stringify(data)); res.end('{"ok":true}'); }\n      catch (e) { res.writeHead(400); res.end('{"ok":false}'); }\n    });\n    return;\n  }\n  res.writeHead(404); res.end('Not Found');\n}).listen(3000, '0.0.0.0', () => console.log('龍星區網主機已啟動: http://0.0.0.0:3000  (手機請連同WiFi並開啟 http://電腦IP:3000)'));`;
   const LAN_BAT = `@echo off\nchcp 65001\nnode server.js\npause`;
 
   function renderSyncModal() {
@@ -3966,9 +4031,29 @@
       const occ = getOccupiedMap(o.date, getSession(o.time), o.id);
       if (occ[tNo] && occ[tNo].length > 0) { showToast(`桌號 ${tNo} 已被「${occ[tNo][0].name}」預訂`, 'warn'); return; }
       const i = state.tempTables.indexOf(tNo);
-      if (i >= 0) state.tempTables.splice(i, 1); else state.tempTables.push(tNo);
+      if (i >= 0) {
+        state.tempTables.splice(i, 1);
+      } else {
+        if (tNo === '水池' && (state.tempTables.includes('水內') || state.tempTables.includes('水外'))) {
+          showToast('已選「水內／水外」，不可同時選「水池」', 'warn'); return;
+        }
+        if ((tNo === '水內' || tNo === '水外') && state.tempTables.includes('水池')) {
+          showToast('已選「水池」，不可同時選「水內／水外」', 'warn'); return;
+        }
+        state.tempTables.push(tNo);
+      }
       const isMap = document.querySelector('#modal-box svg') !== null;
       renderTableModal(isMap ? 'map' : 'grid'); return;
+    }
+    if (act === 'toggle-pool-split') {
+      const d = el.dataset.date || state.filterDate;
+      const sc = el.dataset.scope || state.overviewPeriod;
+      const next = togglePoolSplit(d, sc);
+      showToast(next ? '已將水池拆分為「水內」「水外」' : '已將水池恢復合併顯示', 'info');
+      if (state.view === 'mobile' && state.mobileTab === 'tables') renderMobile();
+      else if (el.dataset.overview) renderOverviewModal();
+      else if (el.dataset.mode) renderTableModal(el.dataset.mode);
+      return;
     }
     if (act === 'clear-tables') { state.tempTables = []; renderTableModal(el.dataset.mode); return; }
     if (act === 'save-tables') {
@@ -4465,30 +4550,6 @@
       renderDishEditorModal();
       return;
     }
-    if (act === 'adm-new-dish') {
-      const defaultCat = (state.adminCatFilter !== 'all' && state.adminCatFilter !== 'cat_set') ? state.adminCatFilter : 'cat_fish';
-      const catObj = state.categories.find(c => c.id === defaultCat);
-      state.dishEditCtx = {
-        isNew: true,
-        id: uid('m'),
-        catId: defaultCat,
-        name: '',
-        station: catObj?.defaultStation === 'cold' ? 'cold' : 'hot',
-        tag: '',
-        available: true,
-        mode: 'fixed',
-        price: 380,
-        unit: '份',
-        defaultQty: 1,
-        variants: [{ label: '大', price: 480 }, { label: '中', price: 380 }],
-        min: 500,
-        max: 800,
-        presetsStr: '',
-        flavorsStr: ''
-      };
-      renderDishEditorModal();
-      return;
-    }
     if (act === 'de-defqty-set' && state.dishEditCtx) {
       syncDishEditorFromDom();
       state.dishEditCtx.defaultQty = Math.max(1, Number(el.dataset.val || 1));
@@ -4755,12 +4816,6 @@
       renderAdminModal();
       showToast('已刪除該筆快照', 'warn');
       return;
-    }
-    if (act === 'adm-reset-menu') {
-      state.categories = JSON.parse(JSON.stringify(DEFAULT_CATEGORIES));
-      state.menu = buildDefaultMenu();
-      state.platterPlates = [...DEFAULT_PLATTER_PLATES];
-      DataSyncEngine.saveMenu(); renderAdminModal(); showToast('已重置為龍星 183 道預設菜單', 'info'); return;
     }
 
     // 同步彈窗
@@ -5030,22 +5085,7 @@
       });
     });
 
-    // 依指定桌位順序排序：外帶 -> 水池 -> 2~7 -> 11~13 -> 22~28 -> 32~38 -> 51~52 -> A~D -> 1-11~1-34 -> 2-11~2-34
-    const TABLE_SORT_ORDER = [
-      '水池',
-      '2', '3', '4', '5', '6', '7',
-      '11', '12', '13',
-      '22', '23', '24', '25', '26', '27', '28',
-      '32', '33', '34', '35', '36', '37', '38',
-      '51', '52',
-      'A', 'B', 'C', 'D',
-      '1-11', '1-12', '1-13', '1-14', '1-15',
-      '1-21', '1-22', '1-23', '1-24',
-      '1-31', '1-32', '1-33', '1-34',
-      '2-11', '2-12', '2-13', '2-14', '2-15',
-      '2-20', '2-21', '2-22', '2-23', '2-24',
-      '2-31', '2-32', '2-33', '2-34'
-    ];
+    // 依指定桌位順序排序：外帶 -> 水池/水內/水外 -> 2~7 -> 11~13 -> 22~28 -> 32~38 -> 51~52 -> A~D -> 1-11~1-34 -> 2-11~2-34
     const getSortRank = (entry) => {
       if (entry.isTakeout) return -1;
       if (!entry.tables || entry.tables.length === 0) return 9999;
