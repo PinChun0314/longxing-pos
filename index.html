@@ -3,13 +3,14 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>龍星餐廳・雙介面點餐與訂位系統 (v18 列印依分類排序)</title>
+<title>龍星餐廳・雙介面點餐與訂位系統 (v19 新增 iPad 平板版)</title>
 <style>
   /* ==================== 基礎重設與變數 ==================== */
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   :root {
     --s: 1.46; /* 電腦版預設字體倍率：A+ (146%，以原 A++ 為中間值) */
     --ms: 1.16; /* 手機版預設字體倍率：標準 (116%，以原大字為預設) */
+    --ts: 1.08; /* 平板版(iPad 9 基準)預設字體倍率：標準 (108%) */
     --navy: #0f172a;
     --slate: #334155;
     --muted: #64748b;
@@ -352,6 +353,143 @@
   body.mode-mobile .m-card-meta { font-size: calc(14px * var(--ms)); }
   body.mode-mobile .m-card-note { font-size: calc(13.5px * var(--ms)); }
   body.mode-mobile .m-fab { font-size: calc(16px * var(--ms)); }
+
+  /* ==================== 平板專用版（以 iPad 9：810×1080 直向 / 1080×810 橫向為基準） ==================== */
+  .tablet-shell {
+    max-width: 1120px; width: 100%; margin: 0 auto;
+    min-height: calc(100dvh - 54px);
+    display: flex; flex-direction: column;
+    padding: 10px 12px calc(86px + env(safe-area-inset-bottom, 0px));
+  }
+  .tablet-shell.is-soldout-shell {
+    height: calc(100vh - 54px); height: calc(100dvh - 54px);
+    min-height: 540px; overflow: hidden;
+    padding-bottom: calc(78px + env(safe-area-inset-bottom, 0px));
+  }
+  .t-toolbar {
+    background: #fff; border: 1.5px solid #cbd5e1; border-radius: 14px;
+    padding: 10px 12px; margin-bottom: 12px;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+    box-shadow: 0 2px 8px rgba(15,23,42,0.05);
+  }
+  .t-date-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .t-date-group .fc { min-height: 42px; font-weight: 900; padding: 6px 8px; }
+  .t-toolbar-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .t-summary-bar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+    margin-bottom: 10px; padding: 8px 12px;
+    background: #fff; border: 1px solid #cbd5e1; border-radius: 11px;
+  }
+  .t-orders-grid {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
+  }
+  @media (max-width: 680px) {
+    .t-orders-grid { grid-template-columns: 1fr; }
+  }
+  .t-card {
+    background: #fff; border: 1.5px solid #cbd5e1; border-radius: 14px;
+    padding: 13px 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 10px;
+    box-shadow: 0 2px 8px rgba(15,23,42,0.06);
+  }
+  .t-card.is-takeout { border-color: #fdba74; background: #fffbf5; }
+  .t-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  .t-card-name { font-size: calc(20px * var(--ts)); font-weight: 900; color: #0f172a; line-height: 1.25; }
+  .t-card-time { font-size: calc(14px * var(--ts)); font-weight: 900; color: #1e293b; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .t-card-meta { font-size: calc(14.5px * var(--ts)); font-weight: 800; color: #334155; display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+  .t-card-note { font-size: calc(13.5px * var(--ts)); font-weight: 800; color: #b45309; background: #fffbeb; border: 1px solid #fde68a; border-radius: 7px; padding: 5px 8px; margin-top: 6px; }
+  .t-card-actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .t-card-actions .btn { min-height: 44px; padding: 6px 4px; font-size: calc(14px * var(--ts)); border-radius: 9px; }
+
+  /* 平板桌況：橫向(>=960px)左圖右單雙欄；直向(810px)上下滿寬 */
+  .t-tables-layout { display: grid; grid-template-columns: 1fr; gap: 12px; }
+  @media (min-width: 960px) {
+    .t-tables-layout { grid-template-columns: minmax(0, 1.55fr) minmax(290px, 1fr); align-items: start; }
+  }
+  .t-tables-side {
+    background: #fff; border: 1.5px solid #cbd5e1; border-radius: 14px;
+    padding: 11px 12px; max-height: calc(100dvh - 210px); overflow-y: auto; -webkit-overflow-scrolling: touch;
+  }
+  .t-side-row {
+    border: 1px solid #e2e8f0; border-radius: 10px; padding: 9px 10px; margin-bottom: 8px;
+    background: #f8fafc; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  }
+
+  /* 平板估清：左寬分類 152px + 右 2 欄菜色大卡 */
+  .t-sold-split {
+    flex: 1 1 0%; min-height: 0; display: flex;
+    background: #fff; border: 1.5px solid #cbd5e1; border-radius: 14px; overflow: hidden;
+  }
+  .t-sold-cats {
+    width: 152px; flex: 0 0 152px; min-height: 0;
+    overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+    background: #f1f5f9; border-right: 1.5px solid #cbd5e1;
+    display: flex; flex-direction: column;
+  }
+  .t-sold-cats .m-sold-cat-btn {
+    min-height: 52px; padding: 11px 10px; font-size: calc(14.5px * var(--ts));
+  }
+  .t-sold-list {
+    flex: 1 1 0%; min-width: 0; min-height: 0;
+    overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+    padding: 10px; background: #f8fafc;
+  }
+  .t-sold-grid {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px;
+  }
+  @media (max-width: 680px) {
+    .t-sold-grid { grid-template-columns: 1fr; }
+  }
+  .t-sold-grid .m-sold-item { margin-bottom: 0; min-height: 64px; padding: 10px 12px; }
+
+  /* 平板連線中心雙欄 */
+  .t-sync-layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 720px) {
+    .t-sync-layout { grid-template-columns: 1fr; }
+  }
+
+  /* 平板底部專屬導覽列（居中大觸控條，完美貼合 iPad 9 雙手拇指） */
+  .t-nav {
+    position: fixed; left: 50%; transform: translateX(-50%); bottom: 0; z-index: 95;
+    width: 100%; max-width: 1120px;
+    background: rgba(255,255,255,0.97); backdrop-filter: blur(8px);
+    border-top: 1.5px solid #cbd5e1;
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    box-shadow: 0 -4px 16px rgba(15,23,42,0.1);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .t-nav-btn {
+    border: none; background: transparent; padding: 10px 8px; min-height: 62px;
+    font-size: calc(14.5px * var(--ts)); font-weight: 900; color: #64748b;
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    position: relative;
+  }
+  .t-nav-btn .t-nav-ico { font-size: 22px; line-height: 1; position: relative; display: inline-flex; align-items: center; }
+  .t-nav-btn.active { color: var(--blue); background: #eff6ff; box-shadow: inset 0 3px 0 var(--blue); }
+
+  /* 平板版全域觸控與字體縮放 + 點菜視窗在 iPad 9 直向(810px)維持左右雙欄！ */
+  body.mode-tablet .btn { font-size: calc(14px * var(--ts)); min-height: 40px; padding: 7px 13px; }
+  body.mode-tablet .btn-sm { font-size: calc(13.5px * var(--ts)); min-height: 38px; padding: 6px 11px; }
+  body.mode-tablet .btn-xs { font-size: calc(13px * var(--ts)); min-height: 36px; padding: 5px 10px; }
+  body.mode-tablet .fc { font-size: calc(15px * var(--ts)); min-height: 40px; padding: 7px 10px; }
+  body.mode-tablet .modal-title { font-size: calc(17.5px * var(--ts)); }
+  body.mode-tablet .modal-box.is-pos,
+  body.mode-tablet .modal-box.is-admin { max-width: 98vw !important; height: 95vh; height: 95dvh; max-height: 95dvh; }
+  body.mode-tablet .dish-name { font-size: calc(16px * var(--ts)); }
+  body.mode-tablet .pos-cat-btn { font-size: calc(14px * var(--ts)); padding: 7px 12px; min-height: 38px; }
+  body.mode-tablet .var-btn { font-size: calc(13.5px * var(--ts)); padding: 6px 8px; min-height: 36px; }
+  body.mode-tablet .cart-item { font-size: calc(15.5px * var(--ts)); padding: 8px 10px; }
+  body.mode-tablet .cart-set-head strong { font-size: calc(16px * var(--ts)) !important; }
+  body.mode-tablet .cart-sub-row { font-size: calc(15px * var(--ts)); padding: 7px 9px; }
+  body.mode-tablet .cart-meta, body.mode-tablet .cart-note { font-size: calc(13px * var(--ts)); }
+  @media (min-width: 720px) and (max-width: 900px) {
+    body.mode-tablet .pos-layout { flex-direction: row !important; }
+    body.mode-tablet .pos-left { width: 57% !important; flex: 0 0 57% !important; border-right: 1.5px solid var(--border) !important; padding-bottom: 0 !important; overflow: hidden !important; }
+    body.mode-tablet .pos-cats { flex-wrap: wrap !important; overflow-x: visible !important; position: static !important; }
+    body.mode-tablet .pos-dishes-wrap { flex: 1 1 0% !important; overflow-y: auto !important; }
+    body.mode-tablet .pos-dishes-grid { grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)) !important; }
+    body.mode-tablet .pos-right { position: static !important; inset: auto !important; width: 43% !important; flex: 0 0 43% !important; transform: none !important; z-index: auto !important; }
+    body.mode-tablet .pos-mobile-bar { display: none !important; }
+  }
 
   /* ==================== 彈窗與二層彈窗 ==================== */
   .modal-backdrop {
@@ -965,17 +1103,23 @@
       </g>
     </svg>
     <span>龍星餐廳</span>
-    <span class="brand-badge">v18 列印依分類排序</span>
+    <span class="brand-badge">v19 iPad 平板版</span>
   </div>
   <div class="top-actions">
     <div class="seg-group" id="view-switch">
       <button class="seg-btn active" data-action="set-view" data-view="desktop">🖥️ 電腦版</button>
+      <button class="seg-btn" data-action="set-view" data-view="tablet">📲 平板版</button>
       <button class="seg-btn" data-action="set-view" data-view="mobile">📱 手機版</button>
     </div>
     <div class="seg-group" id="font-switch" title="電腦版字體大小">
       <button class="seg-btn" data-action="set-font" data-scale="1.32">大字</button>
       <button class="seg-btn active" data-action="set-font" data-scale="1.46">A+</button>
       <button class="seg-btn" data-action="set-font" data-scale="1.62">A++</button>
+    </div>
+    <div class="seg-group" id="tfont-switch" title="平板版字體大小" style="display:none;">
+      <button class="seg-btn" data-action="set-tfont" data-scale="0.94">縮小</button>
+      <button class="seg-btn active" data-action="set-tfont" data-scale="1.08">標準</button>
+      <button class="seg-btn" data-action="set-tfont" data-scale="1.22">特大</button>
     </div>
     <div class="seg-group" id="mfont-switch" title="手機版字體大小" style="display:none;">
       <button class="seg-btn" data-action="set-mfont" data-scale="1">縮小</button>
@@ -1048,6 +1192,7 @@
   const KEY_SNAPSHOTS = 'longxing_snapshots_v7';
   const KEY_FONT   = 'longxing_font_v7';
   const KEY_MFONT  = 'longxing_mfont_v7';
+  const KEY_TFONT  = 'longxing_tfont_v19';
   const KEY_PRINT_SIZE = 'longxing_print_size_v7';
   const KEY_POOL_SPLIT = 'longxing_pool_split_v15';
   const KEY_AUTH   = 'longxing_auth_v12';
@@ -1260,8 +1405,11 @@
   // =========================================================================
   const state = {
     view: 'desktop',
+    lastMainView: 'desktop',
     fontScale: 1.46,
     mobileFontScale: 1.16,
+    tabletFontScale: 1.08,
+    tabletSession: 'all', // all | lunch | dinner
     mobileTab: 'orders', // orders | tables | soldout | sync
     mobileSoldoutCat: 'all', // all | __soldout__ | catId
     mobileSoldoutSearch: '',
@@ -1721,7 +1869,7 @@
             state.lanStatus = JSON.parse(ev.data);
             this.updateStatusUI();
             this.renderLanBanner();
-            if (state.view === 'mobile' && state.mobileTab === 'sync' && !this._isUserEditing()) renderMobile();
+            if ((state.view === 'mobile' || state.view === 'tablet') && state.mobileTab === 'sync' && !this._isUserEditing()) renderHandheld();
           } catch (e) {}
         });
         es.addEventListener('update', (ev) => {
@@ -1991,8 +2139,8 @@
 
         const afterSig = JSON.stringify({ o: state.orders, m: state.menu, p: state.poolSplitMap });
         if (!fromBackground || (afterSig !== beforeSig && !this._isUserEditing())) {
-          if (state.view === 'mobile' && state.mobileTab === 'soldout') {
-            renderMobile(true);
+          if ((state.view === 'mobile' || state.view === 'tablet') && state.mobileTab === 'soldout') {
+            renderHandheld(true);
           } else {
             renderApp();
           }
@@ -2054,7 +2202,7 @@
       }
       state.syncDiagResult = lines.join('\n');
       this.renderLanBanner();
-      if (state.view === 'mobile' && state.mobileTab === 'sync') renderMobile();
+      if ((state.view === 'mobile' || state.view === 'tablet') && state.mobileTab === 'sync') renderHandheld();
       else renderSyncModal();
     },
 
@@ -2323,18 +2471,33 @@
       .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
   }
 
+  function renderHandheld(preserveScroll = false) {
+    if (state.view === 'tablet') renderTablet(preserveScroll);
+    else renderMobile(preserveScroll);
+  }
+
   function renderApp() {
+    if (['desktop', 'tablet', 'mobile'].includes(state.view)) {
+      state.lastMainView = state.view;
+    }
     document.body.classList.toggle('mode-desktop', state.view === 'desktop');
+    document.body.classList.toggle('mode-tablet', state.view === 'tablet');
     document.body.classList.toggle('mode-mobile', state.view === 'mobile');
     document.body.classList.toggle('mode-search', state.view === 'search' || state.view === 'stats');
     document.documentElement.style.setProperty('--s', String(state.fontScale));
     document.documentElement.style.setProperty('--ms', String(state.mobileFontScale));
+    document.documentElement.style.setProperty('--ts', String(state.tabletFontScale));
 
     document.querySelectorAll('#view-switch .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.view === state.view));
     const fs = document.getElementById('font-switch');
     if (fs) {
       fs.style.display = state.view === 'desktop' ? 'inline-flex' : 'none';
       fs.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', Number(b.dataset.scale) === state.fontScale));
+    }
+    const tfs = document.getElementById('tfont-switch');
+    if (tfs) {
+      tfs.style.display = state.view === 'tablet' ? 'inline-flex' : 'none';
+      tfs.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', Number(b.dataset.scale) === state.tabletFontScale));
     }
     const mfs = document.getElementById('mfont-switch');
     if (mfs) {
@@ -2345,6 +2508,7 @@
     if (state.view === 'search') renderSearchPage();
     else if (state.view === 'stats') renderStatsPage();
     else if (state.view === 'desktop') renderDesktop();
+    else if (state.view === 'tablet') renderTablet();
     else renderMobile();
   }
 
@@ -2442,7 +2606,7 @@
       <div class="desktop-wrap search-page" style="max-width:1280px;">
         <div class="date-toolbar no-print">
           <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-            <button class="btn btn-navy" data-action="set-view" data-view="desktop">← 返回訂位總表</button>
+            <button class="btn btn-navy" data-action="back-to-main">← 返回訂位總表</button>
             <strong class="search-title">📊 菜量統計（${dateLabel}・${sessionLabel}）</strong>
           </div>
           <div class="date-pick-group">
@@ -2508,7 +2672,7 @@
       <div class="desktop-wrap search-page" style="max-width:1280px;">
         <div class="date-toolbar">
           <div style="display:flex; align-items:center; gap:10px;">
-            <button class="btn btn-navy" data-action="set-view" data-view="desktop">← 返回訂位總表</button>
+            <button class="btn btn-navy" data-action="back-to-main">← 返回訂位總表</button>
             <strong class="search-title">🔍 客戶查詢系統</strong>
           </div>
           <span class="pill pill-blue" id="search-count-badge">請輸入查詢條件</span>
@@ -3046,6 +3210,358 @@
           <button class="m-nav-btn ${state.mobileTab==='tables'?'active':''}" data-action="set-mtab" data-tab="tables"><span>🗺️</span><span>桌況</span></button>
           <button class="m-nav-btn ${state.mobileTab==='soldout'?'active':''}" data-action="set-mtab" data-tab="soldout"><span>🚫${soldoutTotalGlobal ? `<b class="m-nav-badge">${soldoutTotalGlobal}</b>` : ''}</span><span>估清</span></button>
           <button class="m-nav-btn ${state.mobileTab==='sync'?'active':''}" data-action="set-mtab" data-tab="sync"><span>☁️<b id="m-nav-sync-dot" class="m-nav-dot ${syncDotCls}"></b></span><span>連線</span></button>
+        </nav>
+      </div>
+    `;
+
+    if (preserveScroll && state.mobileTab === 'soldout') {
+      const cEl = document.getElementById('m-sold-cats');
+      const lEl = document.getElementById('m-sold-list');
+      if (cEl) cEl.scrollTop = prevCatScroll;
+      if (lEl) lEl.scrollTop = prevListScroll;
+    }
+  }
+
+  function renderTablet(preserveScroll = false) {
+    const prevCatScroll = preserveScroll ? (document.getElementById('m-sold-cats')?.scrollTop || 0) : 0;
+    const prevListScroll = preserveScroll ? (document.getElementById('m-sold-list')?.scrollTop || 0) : 0;
+    const allOrdersDay = getFilteredOrders();
+    const allSinglesGlobal = state.menu.filter(m => m.mode !== 'set');
+    const soldoutTotalGlobal = allSinglesGlobal.filter(m => m.available === false).length;
+    let content = '';
+
+    if (state.mobileTab === 'orders') {
+      const { y: ty, m: tm, d: td } = parseRoc(state.filterDate);
+      const lunchCount = allOrdersDay.filter(o => getSession(o.time) === 'lunch').length;
+      const dinnerCount = allOrdersDay.filter(o => getSession(o.time) === 'dinner').length;
+      const list = allOrdersDay.filter(o => {
+        if (state.tabletSession === 'lunch') return getSession(o.time) === 'lunch';
+        if (state.tabletSession === 'dinner') return getSession(o.time) === 'dinner';
+        return true;
+      });
+      const totalTables = list.reduce((s, o) => s + Number(o.tablesCount || 1), 0);
+
+      content = `
+        <div class="t-toolbar">
+          <div class="t-date-group">
+            <button class="btn btn-sm" data-action="shift-date" data-delta="-1">◀ 前日</button>
+            <select id="mf-filter-y" class="fc" data-action="m-filter-date">${makeOpts(114, 118, ty, false)}</select>
+            <strong>-</strong>
+            <select id="mf-filter-m" class="fc" data-action="m-filter-date">${makeOpts(1, 12, tm, true)}</select>
+            <strong>-</strong>
+            <select id="mf-filter-d" class="fc" data-action="m-filter-date">${makeOpts(1, 31, td, true)}</select>
+            <button class="btn btn-sm btn-amber" data-action="goto-today">今日</button>
+            <button class="btn btn-sm" data-action="shift-date" data-delta="1">後日 ▶</button>
+            <button class="btn btn-sm ${state.showAllDates?'btn-navy':''}" data-action="toggle-all-dates">${state.showAllDates?'顯示單日':'全部日期'}</button>
+          </div>
+          <div class="t-toolbar-right">
+            <button class="btn btn-sm btn-blue" data-action="open-mobile-add">＋ 新增訂位</button>
+            <button class="btn btn-sm" data-action="open-admin">⚙️ 菜單管理</button>
+            <button class="btn btn-sm btn-navy" data-action="refresh-page">🔄 同步</button>
+          </div>
+        </div>
+
+        <div class="t-summary-bar">
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <button class="btn btn-xs ${state.tabletSession==='all'?'btn-navy':''}" data-action="t-session-f" data-s="all">全部 (${allOrdersDay.length})</button>
+            <button class="btn btn-xs ${state.tabletSession==='lunch'?'btn-navy':''}" data-action="t-session-f" data-s="lunch">☀️ 午場 (${lunchCount})</button>
+            <button class="btn btn-xs ${state.tabletSession==='dinner'?'btn-navy':''}" data-action="t-session-f" data-s="dinner">🌙 晚場 (${dinnerCount})</button>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-weight:900; font-size:14px; color:#334155;">
+            <span class="pill pill-blue">${state.showAllDates ? '全部日期' : `民國 ${escHtml(state.filterDate)}`}</span>
+            <span>共 <strong>${list.length}</strong> 組｜<strong>${totalTables}</strong> 桌</span>
+          </div>
+        </div>
+
+        ${list.length === 0 ? `
+          <div class="m-card" style="text-align:center; padding:56px 16px; color:#64748b; font-size:18px; font-weight:900;">
+            ${state.tabletSession==='all' ? '當日尚無訂位' : `此場次尚無訂位`}
+            <div style="margin-top:14px;"><button class="btn btn-blue" data-action="open-mobile-add">＋ 新增第一筆訂位</button></div>
+          </div>
+        ` : `
+          <div class="t-orders-grid">
+            ${list.map(o => {
+              const sum = calcOrderTotals(o);
+              const hasBooked = !!(o.isTakeout || (Array.isArray(o.tables) && o.tables.length > 0));
+              const hasOrdered = sum.dishCount > 0;
+              const isLunch = getSession(o.time) === 'lunch';
+              return `
+                <div class="t-card ${o.isTakeout?'is-takeout':''}">
+                  <div>
+                    <div class="t-card-top">
+                      <div style="flex:1; min-width:0; cursor:pointer;" data-action="open-mobile-edit" data-id="${o.id}">
+                        <div class="t-card-time">
+                          <span class="pill ${isLunch?'pill-orange':'pill-blue'}">${isLunch?'☀️ 午':'🌙 晚'} ${escHtml(o.time)}</span>
+                          ${state.showAllDates ? `<span class="pill">${escHtml(o.date)}</span>` : ''}
+                          ${o.isTakeout
+                            ? `<span class="pill pill-orange">🛍️ 外帶</span>`
+                            : (o.tables.length ? `<span class="pill pill-green">🪑 桌：${escHtml(o.tables.join('、'))}</span>` : `<span class="pill" style="background:#fee2e2; color:#b91c1c;">未排桌</span>`)}
+                        </div>
+                        <div class="t-card-name" style="margin-top:6px;">${escHtml(o.name)}</div>
+                      </div>
+                      <div style="display:flex; gap:5px; flex-shrink:0;">
+                        <button class="btn btn-xs ${o.isTakeout?'btn-amber':''}" data-action="toggle-takeout" data-id="${o.id}" title="切換外帶">🛍️</button>
+                        <button class="btn btn-xs btn-outline-red" data-action="ask-del-order" data-id="${o.id}" title="刪除訂位">🗑️</button>
+                      </div>
+                    </div>
+                    <div class="t-card-meta">
+                      <span style="color:#1d4ed8;">🍽️ ${o.tablesCount} 桌 / ${o.guests} 人</span>
+                      <span style="color:#15803d;">💰 ${sum.grandTotal ? `${money(sum.grandTotal)}${sum.hasMarket?'+時價':''}` : (o.budget ? `預算 ${money(o.budget)}` : '未填預算')}</span>
+                      <span style="color:#475569;">📋 ${sum.dishCount} 道</span>
+                    </div>
+                    ${o.orderNote ? `<div class="t-card-note">📝 ${escHtml(o.orderNote)}</div>` : ''}
+                  </div>
+                  <div class="t-card-actions">
+                    <button class="btn ${hasBooked ? 'btn-navy' : 'btn-outline-red'}" data-action="open-map" data-id="${o.id}">🗺️ 排桌</button>
+                    <button class="btn ${hasOrdered ? 'btn-navy' : 'btn-outline-red'}" data-action="open-pos" data-id="${o.id}">🍽️ 點菜</button>
+                    <button class="btn ${o.printed ? 'btn-navy' : 'btn-outline-red'}" data-action="open-print" data-id="${o.id}">${o.printed ? '✓ 已印' : '🖨️ 出單'}</button>
+                    <button class="btn" data-action="open-mobile-edit" data-id="${o.id}">✏️ 編輯</button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `}
+      `;
+    } else if (state.mobileTab === 'tables') {
+      const occ = getOccupiedMap(state.filterDate, state.overviewPeriod, null);
+      const splitPool = isPoolSplit(state.filterDate, state.overviewPeriod);
+      const periodOrders = state.orders
+        .filter(o => o.date === state.filterDate && (state.overviewPeriod === 'allday' || getSession(o.time) === state.overviewPeriod))
+        .sort((a, b) => a.time.localeCompare(b.time));
+      const unseated = periodOrders.filter(o => !o.isTakeout && (!o.tables || !o.tables.length));
+
+      content = `
+        <div class="t-toolbar" style="margin-bottom:10px;">
+          <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+            <button class="btn btn-sm ${state.floor==='B1'?'btn-amber':''}" data-action="set-floor" data-floor="B1">B1 (${splitPool?'31':'30'}桌)</button>
+            <button class="btn btn-sm ${state.floor==='1F'?'btn-amber':''}" data-action="set-floor" data-floor="1F">1F (13桌)</button>
+            <button class="btn btn-sm ${state.floor==='2F'?'btn-amber':''}" data-action="set-floor" data-floor="2F">2F (14桌)</button>
+            ${state.floor==='B1' ? `<button class="btn btn-sm ${splitPool?'btn-blue':''}" data-action="toggle-pool-split" data-date="${escHtml(state.filterDate)}" data-scope="${state.overviewPeriod}">${splitPool?'水池:已拆(水內/水外)':'水池:合併'}</button>` : ''}
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+            <span class="pill pill-blue">民國 ${escHtml(state.filterDate)}</span>
+            <button class="btn btn-sm ${state.overviewPeriod==='lunch'?'btn-navy':''}" data-action="set-overview-p" data-p="lunch">☀️ 午場</button>
+            <button class="btn btn-sm ${state.overviewPeriod==='dinner'?'btn-navy':''}" data-action="set-overview-p" data-p="dinner">🌙 晚場</button>
+            <button class="btn btn-sm ${state.overviewPeriod==='allday'?'btn-navy':''}" data-action="set-overview-p" data-p="allday">全天</button>
+          </div>
+        </div>
+        <div class="t-tables-layout">
+          <div style="background:#fff; border-radius:14px; padding:10px; border:1.5px solid #cbd5e1;">
+            ${buildFloorSvg(occ, [], false, state.floor, splitPool)}
+          </div>
+          <div class="t-tables-side">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:6px;">
+              <strong style="font-size:16px;">📋 本場訂位 (${periodOrders.length})</strong>
+              ${unseated.length ? `<span class="pill" style="background:#fee2e2; color:#b91c1c;">未排桌 ${unseated.length}</span>` : `<span class="pill pill-green">全數已排桌</span>`}
+            </div>
+            ${periodOrders.length === 0
+              ? `<div style="text-align:center; padding:32px 8px; color:#64748b; font-weight:800;">此場次尚無訂位</div>`
+              : periodOrders.map(o => `
+                <div class="t-side-row">
+                  <div style="flex:1; min-width:0;">
+                    <div style="font-weight:900; font-size:15.5px; color:#0f172a;">${escHtml(o.time)}｜${escHtml(o.name)}</div>
+                    <div style="font-size:13px; color:#475569; font-weight:800; margin-top:2px;">
+                      ${o.tablesCount}桌・${o.isTakeout ? '<span style="color:#c2410c;">外帶</span>' : (o.tables?.length ? `<span style="color:#1d4ed8;">桌:${escHtml(o.tables.join(','))}</span>` : '<span style="color:#dc2626;">未排桌</span>')}
+                    </div>
+                  </div>
+                  <div style="display:flex; gap:4px; flex-shrink:0;">
+                    <button class="btn btn-xs ${o.tables?.length||o.isTakeout?'btn-navy':'btn-outline-red'}" data-action="open-map" data-id="${o.id}">排桌</button>
+                    <button class="btn btn-xs btn-blue" data-action="open-pos" data-id="${o.id}">點菜</button>
+                  </div>
+                </div>
+              `).join('')}
+          </div>
+        </div>
+      `;
+    } else if (state.mobileTab === 'soldout') {
+      const allSingles = allSinglesGlobal;
+      const soldoutTotal = soldoutTotalGlobal;
+      const cats = state.categories.filter(c => c.id !== 'cat_set');
+      const kw = state.mobileSoldoutSearch.trim().toLowerCase();
+
+      const filtered = allSingles.filter(m => {
+        if (state.mobileSoldoutCat === '__soldout__' && m.available !== false) return false;
+        if (state.mobileSoldoutCat !== 'all' && state.mobileSoldoutCat !== '__soldout__' && m.catId !== state.mobileSoldoutCat) return false;
+        if (kw && !m.name.toLowerCase().includes(kw)) return false;
+        return true;
+      });
+
+      const renderDishCard = (m) => `
+        <div class="m-sold-item ${m.available===false?'is-off':''}">
+          <div style="flex:1; min-width:0;">
+            <strong style="font-size:16px; display:block; line-height:1.25; word-break:break-word; ${m.available===false?'text-decoration:line-through; color:#94a3b8;':''}">${escHtml(m.name)}</strong>
+            <div style="display:flex; gap:5px; align-items:center; margin-top:4px; flex-wrap:wrap;">
+              ${stBadge(m.station)}
+              ${m.tag ? `<span class="tag-pill">${escHtml(m.tag)}</span>` : ''}
+            </div>
+          </div>
+          <button class="btn btn-sm ${m.available===false?'btn-red':'btn-green'}" style="min-width:86px; flex-shrink:0;" data-action="toggle-avail" data-id="${m.id}">${m.available===false?'已售完':'供應中'}</button>
+        </div>
+      `;
+
+      let listHtml = '';
+      if (filtered.length === 0) {
+        listHtml = `<div style="text-align:center; padding:52px 10px; color:#64748b; font-size:16px; font-weight:800;">${state.mobileSoldoutCat==='__soldout__'?'目前沒有已售完的菜色':'查無符合條件的菜色'}</div>`;
+      } else if (state.mobileSoldoutCat === 'all' && !kw) {
+        listHtml = cats.map(c => {
+          const items = filtered.filter(m => m.catId === c.id);
+          if (!items.length) return '';
+          const cSold = items.filter(m => m.available === false).length;
+          return `
+            <div style="margin-bottom:14px;">
+              <div style="font-size:14.5px; font-weight:900; color:#334155; padding:5px 9px; margin-bottom:8px; background:#e2e8f0; border-radius:8px; display:flex; justify-content:space-between;">
+                <span>${escHtml(c.name)} (${items.length})</span>
+                ${cSold ? `<span style="color:#dc2626;">售完 ${cSold}</span>` : ''}
+              </div>
+              <div class="t-sold-grid">${items.map(renderDishCard).join('')}</div>
+            </div>
+          `;
+        }).join('');
+      } else {
+        listHtml = `<div class="t-sold-grid">${filtered.map(renderDishCard).join('')}</div>`;
+      }
+
+      const leftCatsHtml = `
+        <button class="m-sold-cat-btn ${state.mobileSoldoutCat==='all'?'active':''}" data-action="m-soldout-cat" data-cat="all">
+          <span>全部菜色</span>
+          <span class="m-sold-cat-meta">${allSingles.length} 道</span>
+        </button>
+        <button class="m-sold-cat-btn is-sold-tab ${state.mobileSoldoutCat==='__soldout__'?'active':''}" data-action="m-soldout-cat" data-cat="__soldout__">
+          <span>🚫 已售完</span>
+          <span class="m-sold-cat-meta">${soldoutTotal ? `<span class="m-sold-cat-pill">${soldoutTotal} 道</span>` : '0 道'}</span>
+        </button>
+        ${cats.map(c => {
+          const cItems = allSingles.filter(m => m.catId === c.id);
+          const cSold = cItems.filter(m => m.available === false).length;
+          return `
+            <button class="m-sold-cat-btn ${state.mobileSoldoutCat===c.id?'active':''}" data-action="m-soldout-cat" data-cat="${c.id}">
+              <span>${escHtml(c.name)}</span>
+              <span class="m-sold-cat-meta">${cItems.length}道${cSold ? ` <span class="m-sold-cat-pill">售完${cSold}</span>` : ''}</span>
+            </button>
+          `;
+        }).join('')}
+      `;
+
+      content = `
+        <div class="m-sold-head" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; padding:10px 12px;">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <strong style="font-size:18px;">🚫 估清管理</strong>
+            <span class="pill ${soldoutTotal?'pill-orange':'pill-green'}" style="font-size:13.5px;">已售完 ${soldoutTotal} 道</span>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px; flex:1; max-width:440px;">
+            <div class="m-sold-search-box" style="flex:1;">
+              <input class="fc" placeholder="🔍 搜尋菜名..." value="${escHtml(state.mobileSoldoutSearch)}" data-action="m-soldout-search" />
+              ${state.mobileSoldoutSearch ? `<button class="m-sold-clear" type="button" data-action="m-soldout-clear" title="清除搜尋">✕</button>` : ''}
+            </div>
+            ${soldoutTotal > 0 ? `<button class="btn btn-sm btn-amber" data-action="ask-restore-all-avail">🔄 全部恢復</button>` : ''}
+          </div>
+        </div>
+        <div class="t-sold-split">
+          <div class="t-sold-cats" id="m-sold-cats">${leftCatsHtml}</div>
+          <div class="t-sold-list" id="m-sold-list">${listHtml}</div>
+        </div>
+      `;
+    } else {
+      const modeName = state.syncCfg.mode === 'firebase'
+        ? '☁️ Firebase 雲端（方案 A）'
+        : state.syncCfg.mode === 'lan'
+          ? '📡 區網主機備援（方案 B）'
+          : '📴 純本機離線';
+      const st = state.lanStatus;
+      const hasDirty = !!(st && st.dirty && st.dirty.hasDirty);
+      const fbOnline = !!(st && st.fbOnline);
+      const dotCls = DataSyncEngine.getStatusDotClass();
+
+      const rightCard = state.isHostedOnLan ? `
+        <div class="m-card" style="border-color:${hasDirty && fbOnline ? '#22c55e' : '#7dd3fc'}; background:${hasDirty && fbOnline ? '#f0fdf4' : '#fff'}; margin-bottom:0;">
+          <h4 style="margin:0 0 8px;">${hasDirty && fbOnline ? '🟢 外網已恢復！可安全合併回 Firebase' : '📡 目前正使用區網熱備援主機'}</h4>
+          <div style="font-size:14px; color:#334155; line-height:1.6; margin-bottom:12px;">
+            <div>即時通道：<strong>${state.lanSseConnected ? '🟢 即時推送連線中' : '🟡 輪詢同步中'}</strong>${st ? `（線上 ${st.clients} 台裝置）` : ''}</div>
+            ${st?.fbLastMirrorAt ? `<div>上次鏡像雲端：<strong>${escHtml(st.fbLastMirrorAt)}</strong></div>` : ''}
+            ${hasDirty ? `<div style="color:#b45309;">待回傳項目：<strong>${escHtml((st.dirty.labels || []).join('、'))}</strong>（自動保留店外新增訂位）</div>` : ''}
+            ${st?.lanIps?.length ? `<div>本機區網網址：<code>${escHtml(st.lanIps[0])}</code></div>` : ''}
+          </div>
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            ${state.syncCfg.fbUrl ? `<button class="btn btn-green" style="width:100%;" data-action="open-merge-modal">🔀 預覽差異並安全合併回 Firebase</button>` : ''}
+            ${state.syncCfg.cloudUrl ? `<button class="btn btn-blue" style="width:100%;" data-action="goto-cloud-url">☁️ 切回雲端主系統 (GitHub Pages)</button>` : ''}
+          </div>
+        </div>
+      ` : `
+        <div class="m-card" style="border-color:#93c5fd; margin-bottom:0;">
+          <h4 style="margin:0 0 8px;">📡 斷網應急：iPad 一鍵切至區網主機</h4>
+          <p style="font-size:14px; color:#475569; margin:0 0 12px; line-height:1.6;">
+            外網斷線時，點下方按鈕直接開啟櫃檯電腦區網版（同源 HTTP，<strong>不會被 iPad Safari 封鎖</strong>）。建議跳轉後按 Safari 分享 →「加入主畫面」存成備援捷徑。
+          </p>
+          <button class="btn btn-blue" style="width:100%;" data-action="goto-lan-url">📡 切換到區網主機備援 (${escHtml(state.syncCfg.lanUrl || '未設定')})</button>
+        </div>
+      `;
+
+      content = `
+        <div class="t-sync-layout" style="margin-bottom:12px;">
+          <div class="m-card" style="margin-bottom:0;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <h4 style="margin:0; display:flex; align-items:center; gap:6px;">
+                <span class="sync-dot ${dotCls}" style="width:11px; height:11px;"></span>
+                <span>連線與備援中心（iPad 平板版）</span>
+              </h4>
+              <span class="pill ${state.syncQueue.length?'pill-orange':(state.syncCfg.mode==='firebase'?'pill-green':'pill-blue')}">${escHtml(DataSyncEngine.getStatusLabel())}</span>
+            </div>
+            <div class="m-sync-grid">
+              <div class="m-sync-stat"><div class="m-sync-stat-lbl">目前模式</div><div class="m-sync-stat-val">${modeName}</div></div>
+              <div class="m-sync-stat"><div class="m-sync-stat-lbl">上次同步</div><div class="m-sync-stat-val">${escHtml(state.lastSyncAt || '尚未同步')}</div></div>
+              <div class="m-sync-stat"><div class="m-sync-stat-lbl">待同步佇列</div><div class="m-sync-stat-val" style="color:${state.syncQueue.length?'#ea580c':'#16a34a'};">${state.syncQueue.length} 筆</div></div>
+              <div class="m-sync-stat"><div class="m-sync-stat-lbl">訂位 / 菜單</div><div class="m-sync-stat-val">${state.orders.length} 筆 / ${allSinglesGlobal.length} 道</div></div>
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+              <button class="btn btn-navy" data-action="sync-pull">🔄 立即同步</button>
+              <button class="btn" data-action="sync-test">🩺 檢測連線</button>
+            </div>
+            ${state.syncDiagResult ? `<div class="m-sync-diag">${escHtml(state.syncDiagResult).replace(/\n/g, '<br>')}</div>` : ''}
+          </div>
+          ${rightCard}
+        </div>
+
+        <div class="m-card">
+          <button class="btn" style="width:100%; justify-content:space-between;" data-action="m-sync-toggle-adv">
+            <span>⚙️ 進階連線設定（Firebase / 區網網址）</span>
+            <span>${state.syncAdvOpen ? '▲ 收合' : '▼ 展開'}</span>
+          </button>
+          ${state.syncAdvOpen ? `
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:10px; margin-top:12px; padding-top:10px; border-top:1px solid #e2e8f0;">
+              <div>
+                <label style="font-weight:800; font-size:13px; display:block; margin-bottom:4px;">方案 A：Firebase Realtime Database URL</label>
+                <input id="ms-fb-url" class="fc" style="width:100%;" value="${escHtml(state.syncCfg.fbUrl || '')}" placeholder="https://xxxx.firebasedatabase.app/" />
+              </div>
+              <div>
+                <label style="font-weight:800; font-size:13px; display:block; margin-bottom:4px;">方案 B：櫃檯區網主機網址（固定 IP）</label>
+                <input id="ms-lan-url" class="fc" style="width:100%;" value="${escHtml(state.syncCfg.lanUrl || '')}" placeholder="http://192.168.4.52:3000" />
+              </div>
+              <div>
+                <label style="font-weight:800; font-size:13px; display:block; margin-bottom:4px;">雲端主系統網址（GitHub Pages）</label>
+                <input id="ms-cloud-url" class="fc" style="width:100%;" value="${escHtml(state.syncCfg.cloudUrl || '')}" placeholder="https://pinchun0314.github.io/longxing-pos/" />
+              </div>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+              <button class="btn btn-green" data-action="m-sync-save-fb">儲存並啟用方案 A</button>
+              <button class="btn btn-blue" data-action="m-sync-save-lan">儲存區網網址</button>
+              <button class="btn" data-action="open-sync">開啟完整連線視窗</button>
+              <button class="btn" data-action="sync-local">切回本機離線</button>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    const syncDotCls = DataSyncEngine.getStatusDotClass();
+    document.getElementById('app-root').innerHTML = `
+      <div class="tablet-shell ${state.mobileTab==='soldout'?'is-soldout-shell':''}">
+        ${content}
+        <nav class="t-nav">
+          <button class="t-nav-btn ${state.mobileTab==='orders'?'active':''}" data-action="set-mtab" data-tab="orders"><span class="t-nav-ico">📋</span><span>訂位總覽</span></button>
+          <button class="t-nav-btn ${state.mobileTab==='tables'?'active':''}" data-action="set-mtab" data-tab="tables"><span class="t-nav-ico">🗺️</span><span>桌況平面圖</span></button>
+          <button class="t-nav-btn ${state.mobileTab==='soldout'?'active':''}" data-action="set-mtab" data-tab="soldout"><span class="t-nav-ico">🚫${soldoutTotalGlobal ? `<b class="m-nav-badge">${soldoutTotalGlobal}</b>` : ''}</span><span>估清管理</span></button>
+          <button class="t-nav-btn ${state.mobileTab==='sync'?'active':''}" data-action="set-mtab" data-tab="sync"><span class="t-nav-ico">☁️<b id="m-nav-sync-dot" class="m-nav-dot ${syncDotCls}"></b></span><span>連線中心</span></button>
         </nav>
       </div>
     `;
@@ -4791,7 +5307,7 @@
     if (act === 'm-soldout-search') {
       const pos = el.selectionStart;
       state.mobileSoldoutSearch = el.value;
-      renderMobile(true);
+      renderHandheld(true);
       const inp = document.querySelector('[data-action="m-soldout-search"]');
       if (inp) { inp.focus(); try { inp.setSelectionRange(pos, pos); } catch (err) {} }
       return;
@@ -4808,6 +5324,7 @@
 
     // 頂部與檢視切換
     if (act === 'set-view') { state.view = el.dataset.view; renderApp(); return; }
+    if (act === 'back-to-main') { state.view = state.lastMainView || 'desktop'; renderApp(); return; }
     if (act === 'open-search') { state.view = 'search'; renderApp(); return; }
     if (act === 'open-stats') { state.view = 'stats'; renderApp(); return; }
     if (act === 'lock-app') {
@@ -4874,7 +5391,7 @@
         state.filterDate = el.dataset.date;
         state.showAllDates = false;
       }
-      state.view = 'desktop';
+      state.view = state.lastMainView || 'desktop';
       renderApp();
       return;
     }
@@ -4883,23 +5400,32 @@
       try { localStorage.setItem(KEY_FONT, String(state.fontScale)); } catch (e) {}
       renderApp(); return;
     }
+    if (act === 'set-tfont') {
+      state.tabletFontScale = Number(el.dataset.scale);
+      try { localStorage.setItem(KEY_TFONT, String(state.tabletFontScale)); } catch (e) {}
+      renderApp(); return;
+    }
+    if (act === 't-session-f') {
+      state.tabletSession = el.dataset.s || 'all';
+      renderTablet(); return;
+    }
     if (act === 'set-mfont') {
       state.mobileFontScale = Number(el.dataset.scale);
       try { localStorage.setItem(KEY_MFONT, String(state.mobileFontScale)); } catch (e) {}
       renderApp(); return;
     }
-    if (act === 'set-mtab') { state.mobileTab = el.dataset.tab; renderMobile(); return; }
+    if (act === 'set-mtab') { state.mobileTab = el.dataset.tab; renderHandheld(); return; }
     if (act === 'm-soldout-cat') {
       const prevCatScroll = document.getElementById('m-sold-cats')?.scrollTop || 0;
       state.mobileSoldoutCat = el.dataset.cat;
-      renderMobile(false);
+      renderHandheld(false);
       const cEl = document.getElementById('m-sold-cats');
       if (cEl) cEl.scrollTop = prevCatScroll;
       return;
     }
     if (act === 'm-soldout-clear') {
       state.mobileSoldoutSearch = '';
-      renderMobile(true);
+      renderHandheld(true);
       const inp = document.querySelector('[data-action="m-soldout-search"]');
       if (inp) inp.focus();
       return;
@@ -4929,7 +5455,7 @@
       });
       if (changed) DataSyncEngine.saveMenu();
       closeSubModal();
-      if (state.view === 'mobile' && state.mobileTab === 'soldout') renderMobile(true);
+      if ((state.view === 'mobile' || state.view === 'tablet') && state.mobileTab === 'soldout') renderHandheld(true);
       else renderApp();
       showToast(`已恢復 ${changed} 道菜色供應！`);
       return;
@@ -5105,7 +5631,7 @@
       const sc = el.dataset.scope || state.overviewPeriod;
       const next = togglePoolSplit(d, sc);
       showToast(next ? '已將水池拆分為「水內」「水外」' : '已將水池恢復合併顯示', 'info');
-      if (state.view === 'mobile' && state.mobileTab === 'tables') renderMobile();
+      if ((state.view === 'mobile' || state.view === 'tablet') && state.mobileTab === 'tables') renderHandheld();
       else if (el.dataset.overview) renderOverviewModal();
       else if (el.dataset.mode) renderTableModal(el.dataset.mode);
       return;
@@ -5120,7 +5646,7 @@
     if (act === 'set-floor') {
       const f = el.dataset.floor;
       state.floor = (f === '1F' || f === '2F') ? f : 'B1';
-      if (state.view === 'mobile' && state.mobileTab === 'tables') renderMobile();
+      if ((state.view === 'mobile' || state.view === 'tablet') && state.mobileTab === 'tables') renderHandheld();
       else if (el.dataset.overview) renderOverviewModal();
       else if (el.dataset.mode) renderTableModal(el.dataset.mode);
       else renderOverviewModal();
@@ -5128,7 +5654,7 @@
     }
     if (act === 'set-overview-p') {
       state.overviewPeriod = el.dataset.p;
-      if (state.view === 'mobile' && state.mobileTab === 'tables') renderMobile(); else renderOverviewModal();
+      if ((state.view === 'mobile' || state.view === 'tablet') && state.mobileTab === 'tables') renderHandheld(); else renderOverviewModal();
       return;
     }
 
@@ -5571,7 +6097,7 @@
         m.available = m.available === false ? true : false;
         m.availUpdatedAt = Date.now();
         DataSyncEngine.saveMenu();
-        if (state.view === 'mobile' && state.mobileTab === 'soldout') renderMobile(true);
+        if ((state.view === 'mobile' || state.view === 'tablet') && state.mobileTab === 'soldout') renderHandheld(true);
         else renderAdminModal();
       }
       return;
@@ -5903,7 +6429,7 @@
     // 同步彈窗與手機連線中心
     if (act === 'open-sync') { renderSyncModal(); return; }
     if (act === 'sync-tab') { state.syncTab = el.dataset.t; renderSyncModal(); return; }
-    if (act === 'm-sync-toggle-adv') { state.syncAdvOpen = !state.syncAdvOpen; renderMobile(); return; }
+    if (act === 'm-sync-toggle-adv') { state.syncAdvOpen = !state.syncAdvOpen; renderHandheld(); return; }
     if (act === 'sync-test') { DataSyncEngine.testConnections(); return; }
     if (act === 'open-merge-modal') { DataSyncEngine.openMergeModal(); return; }
     if (act === 'merge-pick') {
@@ -5951,7 +6477,7 @@
         showToast('已啟用 Firebase 雲端模式，正在同步...');
         DataSyncEngine.pullRemote(false);
       }
-      if (state.view === 'mobile' && state.mobileTab === 'sync') renderMobile();
+      if ((state.view === 'mobile' || state.view === 'tablet') && state.mobileTab === 'sync') renderHandheld();
       return;
     }
     if (act === 'sync-save-lan' || act === 'm-sync-save-lan') {
@@ -5970,13 +6496,13 @@
         DataSyncEngine.saveSyncCfg();
         showToast('已儲存區網主機網址！斷網時點「切換到區網主機備援」即可前往');
       }
-      if (state.view === 'mobile' && state.mobileTab === 'sync') renderMobile();
+      if ((state.view === 'mobile' || state.view === 'tablet') && state.mobileTab === 'sync') renderHandheld();
       return;
     }
     if (act === 'sync-local') {
       state.syncCfg.mode = 'local';
       DataSyncEngine.saveSyncCfg();
-      if (state.view === 'mobile' && state.mobileTab === 'sync') renderMobile();
+      if ((state.view === 'mobile' || state.view === 'tablet') && state.mobileTab === 'sync') renderHandheld();
       else renderSyncModal();
       showToast('已切換回純本機離線模式', 'info');
       return;
@@ -6423,13 +6949,24 @@
     initLockScreen();
     const params = new URLSearchParams(location.search);
     const qv = params.get('view');
-    if (qv === 'mobile' || qv === 'desktop') state.view = qv;
-    else state.view = window.innerWidth <= 768 ? 'mobile' : 'desktop';
+    const isIpad = /iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (qv === 'mobile' || qv === 'tablet' || qv === 'desktop') {
+      state.view = qv;
+    } else if (isIpad || (window.innerWidth >= 700 && window.innerWidth <= 1180)) {
+      state.view = 'tablet';
+    } else if (window.innerWidth < 700) {
+      state.view = 'mobile';
+    } else {
+      state.view = 'desktop';
+    }
+    state.lastMainView = state.view;
     state.filterDate = getTodayRoc();
 
     try {
       const savedFont = Number(localStorage.getItem(KEY_FONT));
       if ([1.32, 1.46, 1.62].includes(savedFont)) state.fontScale = savedFont;
+      const savedTFont = Number(localStorage.getItem(KEY_TFONT));
+      if ([0.94, 1.08, 1.22].includes(savedTFont)) state.tabletFontScale = savedTFont;
       const savedMFont = Number(localStorage.getItem(KEY_MFONT));
       if ([1, 1.16, 1.32].includes(savedMFont)) state.mobileFontScale = savedMFont;
       const savedPrintSize = localStorage.getItem(KEY_PRINT_SIZE);
