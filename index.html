@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>龍星餐廳・雙介面點餐與訂位系統 (v16 水池桌分內外)</title>
+<title>龍星餐廳・雙介面點餐與訂位系統 (v17 區網熱備援與手機優化)</title>
 <style>
   /* ==================== 基礎重設與變數 ==================== */
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -219,9 +219,109 @@
     border: none; background: transparent; padding: 10px 4px;
     font-size: 14px; font-weight: 800; color: #64748b;
     display: flex; flex-direction: column; align-items: center; gap: 2px;
+    position: relative;
   }
-  .m-nav-btn span:first-child { font-size: 20px; line-height: 1.1; }
+  .m-nav-btn span:first-child { font-size: 20px; line-height: 1.1; position: relative; display: inline-flex; align-items: center; justify-content: center; }
   .m-nav-btn.active { color: var(--blue); background: #eff6ff; }
+  .m-nav-badge {
+    position: absolute; top: -5px; right: -14px;
+    min-width: 18px; height: 18px; padding: 0 5px;
+    border-radius: 999px; background: var(--red); color: #fff;
+    font-size: 11px; font-weight: 900; line-height: 18px; text-align: center;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.25);
+  }
+  .m-nav-dot {
+    position: absolute; top: -2px; right: -8px;
+    width: 10px; height: 10px; border-radius: 50%;
+    border: 2px solid #fff;
+  }
+
+  /* 區網備援／復網提示橫幅 */
+  .lan-banner {
+    padding: 7px 12px; font-size: 13px; font-weight: 800;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+    border-bottom: 1.5px solid #cbd5e1;
+  }
+  .lan-banner.is-lan { background: #e0f2fe; color: #075985; border-bottom-color: #7dd3fc; }
+  .lan-banner.is-recover { background: #dcfce7; color: #166534; border-bottom-color: #4ade80; }
+
+  /* 手機版估清：左欄直排分類 + 右欄菜色列表（左右獨立捲動） */
+  .m-body.is-soldout-body {
+    padding: 8px 8px calc(76px + env(safe-area-inset-bottom, 0px));
+    display: flex; flex-direction: column;
+    height: calc(100vh - 96px); height: calc(100dvh - 96px);
+    min-height: 460px;
+    overflow: hidden;
+  }
+  .m-sold-head {
+    flex: 0 0 auto; background: #fff; border: 1.5px solid #cbd5e1;
+    border-radius: 12px; padding: 9px 10px; margin-bottom: 8px;
+  }
+  .m-sold-search-box { position: relative; display: flex; align-items: center; }
+  .m-sold-search-box .fc { width: 100%; padding-right: 36px; }
+  .m-sold-clear {
+    position: absolute; right: 6px; width: 28px; height: 28px;
+    border-radius: 50%; border: none; background: #e2e8f0; color: #334155;
+    font-size: 13px; font-weight: 900; display: flex; align-items: center; justify-content: center;
+  }
+  .m-sold-split {
+    flex: 1 1 0%; min-height: 0;
+    display: flex; gap: 0;
+    background: #fff; border: 1.5px solid #cbd5e1; border-radius: 12px;
+    overflow: hidden;
+  }
+  .m-sold-cats {
+    width: 104px; flex: 0 0 104px; min-height: 0;
+    overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+    background: #f1f5f9; border-right: 1.5px solid #cbd5e1;
+    display: flex; flex-direction: column;
+  }
+  .m-sold-cat-btn {
+    border: none; border-bottom: 1px solid #e2e8f0; border-left: 4px solid transparent;
+    background: transparent; color: #334155;
+    padding: 12px 7px; min-height: 48px;
+    text-align: left; font-size: 13.5px; font-weight: 800; line-height: 1.25;
+    display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 3px;
+    transition: background 0.12s;
+  }
+  .m-sold-cat-btn.active {
+    background: #fff; color: var(--navy); border-left-color: var(--blue); font-weight: 900;
+  }
+  .m-sold-cat-btn.is-sold-tab { color: #b91c1c; }
+  .m-sold-cat-btn.is-sold-tab.active { background: #fff5f5; border-left-color: var(--red); color: #b91c1c; }
+  .m-sold-cat-meta {
+    font-size: 11px; font-weight: 800; color: #64748b;
+    display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap;
+  }
+  .m-sold-cat-pill {
+    display: inline-block; padding: 0 5px; border-radius: 999px;
+    background: #fee2e2; color: #dc2626; font-size: 10.5px; font-weight: 900;
+  }
+  .m-sold-list {
+    flex: 1 1 0%; min-width: 0; min-height: 0;
+    overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+    padding: 8px; background: #f8fafc;
+  }
+  .m-sold-item {
+    background: #fff; border: 1.5px solid #cbd5e1; border-radius: 10px;
+    padding: 9px 10px; margin-bottom: 7px;
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  }
+  .m-sold-item.is-off { border-color: #fca5a5; background: #fffafa; }
+  body.mode-mobile .m-sold-cat-btn { font-size: calc(13px * var(--ms)); }
+
+  /* 手機版連線中心卡片 */
+  .m-sync-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 10px 0; }
+  .m-sync-stat {
+    background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px;
+    padding: 8px 10px;
+  }
+  .m-sync-stat-lbl { font-size: 12px; color: #64748b; font-weight: 700; }
+  .m-sync-stat-val { font-size: 14.5px; color: #0f172a; font-weight: 900; margin-top: 2px; word-break: break-all; }
+  .m-sync-diag {
+    background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px;
+    padding: 9px 10px; margin-top: 8px; font-size: 13px; line-height: 1.55;
+  }
   .m-field-group { display: flex; flex-direction: column; gap: 5px; }
   .m-field-label { font-size: 14px; font-weight: 900; color: #1e293b; display: flex; align-items: center; gap: 4px; }
   .m-stepper { display: flex; align-items: center; gap: 4px; }
@@ -858,7 +958,7 @@
       </g>
     </svg>
     <span>龍星餐廳</span>
-    <span class="brand-badge">v16 水池桌分內外</span>
+    <span class="brand-badge">v17 區網熱備援</span>
   </div>
   <div class="top-actions">
     <div class="seg-group" id="view-switch">
@@ -890,6 +990,9 @@
     </button>
   </div>
 </header>
+
+<!-- ==================== 區網備援／復網狀態橫幅 ==================== -->
+<div id="lan-banner-root" class="no-print"></div>
 
 <!-- ==================== 簡易店內密碼鎖遮罩 ==================== -->
 <div id="lock-overlay" class="lock-overlay no-print" style="display:none;">
@@ -1211,10 +1314,28 @@
 
     // 同步狀態
     syncTab: 'firebase', // firebase | lan | queue | manual
-    syncCfg: { mode: 'local', fbUrl: '', lanUrl: 'http://192.168.1.100:3000' },
+    syncCfg: {
+      mode: 'local',
+      fbUrl: '',
+      lanUrl: 'http://192.168.1.100:3000',
+      cloudUrl: 'https://pinchun0314.github.io/longxing-pos/'
+    },
     syncQueue: [],
-    lastSyncAt: ''
+    lastSyncAt: '',
+    deletedOrders: {},
+    poolSplitMeta: {},
+    isHostedOnLan: false,
+    lanStatus: null,
+    lanSseConnected: false,
+    syncDiagResult: '',
+    syncAdvOpen: false,
+    mergePreview: null,
+    mergeChoices: {},
+    mergePushMenu: false
   };
+
+  const KEY_DELETED = 'longxing_deleted_v17';
+  const KEY_POOL_META = 'longxing_pool_meta_v17';
 
   function getPoolSplitKey(date, scope) {
     return `${date}_${scope === 'allday' ? 'allday' : scope}`;
@@ -1227,13 +1348,15 @@
   function togglePoolSplit(date, scope) {
     const key = getPoolSplitKey(date, scope);
     state.poolSplitMap[key] = !state.poolSplitMap[key];
-    try { localStorage.setItem(KEY_POOL_SPLIT, JSON.stringify(state.poolSplitMap)); } catch (e) {}
+    state.poolSplitMeta[key] = Date.now();
+    DataSyncEngine.savePoolSplit(true);
     return state.poolSplitMap[key];
   }
 
   function normalizeOrders(list) {
     return (list || []).map(o => ({
       id: o.id || uid('ord'),
+      updatedAt: Number(o.updatedAt || 0),
       date: o.date || DEFAULT_DATE,
       time: o.time || '12:00',
       period: o.period || (getSession(o.time || '12:00') === 'lunch' ? '中午' : '下午'),
@@ -1311,10 +1434,159 @@
   }
 
   const DataSyncEngine = {
+    _orderHashes: {},
+    _sse: null,
+    _pollTimer: null,
+    _pulling: false,
+    _pushSeq: 0,
+
+    _hashOrder(o) {
+      const c = { ...o };
+      delete c.updatedAt;
+      return JSON.stringify(c);
+    },
+
+    _refreshOrderHashes(orders) {
+      const next = {};
+      (orders || []).forEach(o => { if (o && o.id) next[o.id] = this._hashOrder(o); });
+      this._orderHashes = next;
+    },
+
+    _stampChangedOrders() {
+      const now = Date.now();
+      (state.orders || []).forEach(o => {
+        if (!o || !o.id) return;
+        const h = this._hashOrder(o);
+        if (this._orderHashes[o.id] !== h) {
+          o.updatedAt = Math.max(now, Number(o.updatedAt || 0) + 1);
+          this._orderHashes[o.id] = h;
+        }
+      });
+    },
+
+    _pruneDeleted(delMap) {
+      const out = {};
+      const cutoff = Date.now() - 30 * 24 * 3600 * 1000;
+      Object.entries(delMap || {}).forEach(([id, ts]) => {
+        const n = Number(ts || 0);
+        if (n >= cutoff) out[id] = n;
+      });
+      return out;
+    },
+
+    mergeOrders(localOrders, localDel, remoteOrders, remoteDel) {
+      const del = this._pruneDeleted({ ...(localDel || {}) });
+      Object.entries(remoteDel || {}).forEach(([id, ts]) => {
+        del[id] = Math.max(Number(del[id] || 0), Number(ts || 0));
+      });
+      const map = new Map();
+      (localOrders || []).forEach(o => { if (o && o.id) map.set(o.id, o); });
+      (remoteOrders || []).forEach(o => {
+        if (!o || !o.id) return;
+        const prev = map.get(o.id);
+        if (!prev) {
+          map.set(o.id, o);
+        } else if (Number(o.updatedAt || 0) >= Number(prev.updatedAt || 0)) {
+          map.set(o.id, o);
+        }
+      });
+      const merged = [];
+      map.forEach((o, id) => {
+        const delTs = Number(del[id] || 0);
+        const ordTs = Number(o.updatedAt || 0);
+        if (delTs > 0 && delTs >= ordTs) return;
+        merged.push(o);
+      });
+      return { orders: normalizeOrders(merged), deletedOrders: del };
+    },
+
+    mergeMenu(localMenuObj, remoteMenuObj) {
+      if (!remoteMenuObj || !Array.isArray(remoteMenuObj.menu)) return localMenuObj;
+      if (!localMenuObj || !Array.isArray(localMenuObj.menu)) return remoteMenuObj;
+      const localMap = new Map(localMenuObj.menu.map(d => [d.id, d]));
+      const mergedDishes = remoteMenuObj.menu.map(d => {
+        const prev = localMap.get(d.id);
+        if (!prev) return d;
+        const lTs = Number(prev.availUpdatedAt || 0);
+        const rTs = Number(d.availUpdatedAt || 0);
+        if (lTs > rTs) {
+          return { ...d, available: prev.available, availUpdatedAt: lTs };
+        }
+        return d;
+      });
+      return {
+        categories: Array.isArray(remoteMenuObj.categories) ? remoteMenuObj.categories : localMenuObj.categories,
+        menu: mergedDishes,
+        platterPlates: Array.isArray(remoteMenuObj.platterPlates) && remoteMenuObj.platterPlates.length
+          ? remoteMenuObj.platterPlates
+          : (localMenuObj.platterPlates || [...DEFAULT_PLATTER_PLATES])
+      };
+    },
+
+    mergePoolSplit(localMap, localMeta, remoteMap, remoteMeta) {
+      const outMap = { ...(localMap || {}) };
+      const outMeta = { ...(localMeta || {}) };
+      Object.keys(remoteMap || {}).forEach(k => {
+        const lTs = Number(outMeta[k] || 0);
+        const rTs = Number((remoteMeta || {})[k] || 0);
+        if (!Object.prototype.hasOwnProperty.call(outMap, k) || rTs >= lTs) {
+          outMap[k] = !!remoteMap[k];
+          outMeta[k] = Math.max(lTs, rTs);
+        }
+      });
+      return { map: outMap, meta: outMeta };
+    },
+
+    _isUserEditing() {
+      const modalOpen = document.getElementById('modal-root')?.classList.contains('open')
+        || document.getElementById('submodal-root')?.classList.contains('open');
+      if (modalOpen) return true;
+      const ae = document.activeElement;
+      if (ae && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName)) return true;
+      return false;
+    },
+
+    _applyHashBootstrap() {
+      try {
+        const hash = location.hash || '';
+        if (!hash.startsWith('#sync=')) return;
+        const raw = decodeURIComponent(hash.slice(6));
+        const obj = JSON.parse(raw);
+        if (obj.fbUrl) state.syncCfg.fbUrl = String(obj.fbUrl).trim();
+        if (obj.lanUrl) state.syncCfg.lanUrl = String(obj.lanUrl).trim();
+        if (obj.cloudUrl) state.syncCfg.cloudUrl = String(obj.cloudUrl).trim();
+        history.replaceState(null, '', location.pathname + location.search);
+      } catch (e) {}
+    },
+
+    buildSwitchUrl(targetBaseUrl) {
+      const base = String(targetBaseUrl || '').trim().replace(/\/+$/, '');
+      if (!base) return '';
+      const payload = {
+        fbUrl: state.syncCfg.fbUrl || '',
+        lanUrl: state.syncCfg.lanUrl || '',
+        cloudUrl: state.syncCfg.cloudUrl || ''
+      };
+      return `${base}/#sync=${encodeURIComponent(JSON.stringify(payload))}`;
+    },
+
+    getLanApiBase() {
+      if (state.isHostedOnLan) return '';
+      return String(state.syncCfg.lanUrl || '').trim().replace(/\/+$/, '');
+    },
+
     init() {
       try {
         const ps = JSON.parse(localStorage.getItem(KEY_POOL_SPLIT) || '{}');
         if (ps && typeof ps === 'object') state.poolSplitMap = ps;
+      } catch (e) {}
+      try {
+        const pm = JSON.parse(localStorage.getItem(KEY_POOL_META) || '{}');
+        if (pm && typeof pm === 'object') state.poolSplitMeta = pm;
+      } catch (e) {}
+      try {
+        const del = JSON.parse(localStorage.getItem(KEY_DELETED) || '{}');
+        if (del && typeof del === 'object') state.deletedOrders = this._pruneDeleted(del);
       } catch (e) {}
 
       try {
@@ -1322,6 +1594,23 @@
         if (s.cfg) state.syncCfg = { ...state.syncCfg, ...s.cfg };
         if (Array.isArray(s.queue)) state.syncQueue = s.queue;
       } catch (e) {}
+
+      // 記錄雲端 HTTPS 網址，並讀取跨網域跳轉帶入的連線設定
+      if (location.protocol === 'https:') {
+        state.syncCfg.cloudUrl = `${location.origin}${location.pathname.replace(/index\.html$/i, '')}`.replace(/\/+$/, '') + '/';
+      }
+      this._applyHashBootstrap();
+
+      // 偵測是否由區網主機直接開啟（http://IP:3000）→ 自動切入方案 B，零 Mixed Content！
+      const isHttpLan = location.protocol === 'http:' && (
+        location.port === '3000' ||
+        /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.|127\.0\.0\.1|localhost)/.test(location.hostname)
+      );
+      if (isHttpLan) {
+        state.isHostedOnLan = true;
+        state.syncCfg.mode = 'lan';
+        state.syncCfg.lanUrl = location.origin;
+      }
 
       try {
         const mRaw = JSON.parse(localStorage.getItem(KEY_MENU) || 'null');
@@ -1334,7 +1623,6 @@
           if (!state.platterPlates.includes(state.selectedPlatterPlate)) {
             state.selectedPlatterPlate = state.platterPlates[0] || '單拼盤';
           }
-          // 自動補入「拼盤類」分類與預設 17 道拼盤菜，並移除「酒水飲料」分類與品項（保留既有資料）
           let migrated = false;
           if (!Array.isArray(mRaw.platterPlates) || !mRaw.platterPlates.length) migrated = true;
           if (state.categories.some(c => c.id === 'cat_drink')) {
@@ -1365,11 +1653,103 @@
         state.orders = getDefaultOrders(state.menu);
       }
 
-      this.updateStatusUI();
+      this._refreshOrderHashes(state.orders);
+      this.saveSyncCfg();
       createSnapshot('auto');
-      // 啟動時若已設定 Firebase 或區網模式，自動從雲端拉取最新資料
+
+      // 若在區網主機上開啟：自動同步設定給 server.js 並開啟 SSE 即時連線
+      if (state.isHostedOnLan) {
+        this.pushLanConfig();
+        this.startLanSse();
+      }
+
+      // 啟動時若已設定 Firebase 或區網模式，自動從遠端拉取並合併最新資料
       if (state.syncCfg.mode !== 'local') {
         this.pullRemote(true);
+      }
+
+      this.startBackgroundSync();
+    },
+
+    async pushLanConfig() {
+      if (!state.isHostedOnLan && state.syncCfg.mode !== 'lan') return;
+      const base = this.getLanApiBase();
+      try {
+        const res = await fetch(`${base}/api/config`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fbUrl: state.syncCfg.fbUrl || '',
+            cloudUrl: state.syncCfg.cloudUrl || ''
+          })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.cfg?.fbUrl && !state.syncCfg.fbUrl) state.syncCfg.fbUrl = data.cfg.fbUrl;
+          if (data.cfg?.cloudUrl && !state.syncCfg.cloudUrl) state.syncCfg.cloudUrl = data.cfg.cloudUrl;
+          if (data.status) state.lanStatus = data.status;
+          this.saveSyncCfg();
+          this.renderLanBanner();
+        }
+      } catch (e) {}
+    },
+
+    startLanSse() {
+      if (this._sse) { try { this._sse.close(); } catch (e) {} this._sse = null; }
+      if (state.syncCfg.mode !== 'lan') return;
+      const base = this.getLanApiBase();
+      if (!state.isHostedOnLan && !base) return;
+      if (typeof EventSource === 'undefined') return;
+      try {
+        const es = new EventSource(`${base}/api/events`);
+        this._sse = es;
+        es.onopen = () => {
+          state.lanSseConnected = true;
+          this.updateStatusUI();
+          this.renderLanBanner();
+        };
+        es.addEventListener('status', (ev) => {
+          try {
+            state.lanStatus = JSON.parse(ev.data);
+            this.updateStatusUI();
+            this.renderLanBanner();
+            if (state.view === 'mobile' && state.mobileTab === 'sync' && !this._isUserEditing()) renderMobile();
+          } catch (e) {}
+        });
+        es.addEventListener('update', (ev) => {
+          try {
+            const d = JSON.parse(ev.data);
+            if (d.status) state.lanStatus = d.status;
+            this.renderLanBanner();
+            this.pullRemote(true, true);
+          } catch (e) {}
+        });
+        es.onerror = () => {
+          state.lanSseConnected = false;
+          this.updateStatusUI();
+        };
+      } catch (e) {}
+    },
+
+    startBackgroundSync() {
+      if (this._pollTimer) clearInterval(this._pollTimer);
+      this._pollTimer = setInterval(() => {
+        if (document.hidden) return;
+        if (state.syncCfg.mode === 'firebase' && state.syncCfg.fbUrl) {
+          this.pullRemote(true, true);
+        } else if (state.syncCfg.mode === 'lan') {
+          this.pullRemote(true, true);
+        }
+      }, 22000);
+
+      if (!this._visBound) {
+        this._visBound = true;
+        document.addEventListener('visibilitychange', () => {
+          if (!document.hidden && state.syncCfg.mode !== 'local') {
+            this.pullRemote(true, true);
+            if (state.syncCfg.mode === 'lan' && !state.lanSseConnected) this.startLanSse();
+          }
+        });
       }
     },
 
@@ -1379,10 +1759,22 @@
       return `${base}/longxing_pos/${encodeURIComponent(key)}.json`;
     },
 
+    markOrderDeleted(id) {
+      if (!id) return;
+      state.deletedOrders[id] = Date.now();
+      state.deletedOrders = this._pruneDeleted(state.deletedOrders);
+      try { localStorage.setItem(KEY_DELETED, JSON.stringify(state.deletedOrders)); } catch (e) {}
+    },
+
     saveOrders(push = true) {
+      if (push) this._stampChangedOrders();
+      else this._refreshOrderHashes(state.orders);
       try { localStorage.setItem(KEY_ORDERS, JSON.stringify(state.orders)); } catch (e) {}
+      try { localStorage.setItem(KEY_DELETED, JSON.stringify(state.deletedOrders)); } catch (e) {}
       createSnapshot('auto');
-      if (push && state.syncCfg.mode !== 'local') this.pushRemote('orders', state.orders);
+      if (push && state.syncCfg.mode !== 'local') {
+        this.pushRemote('orders', { orders: state.orders, deletedOrders: state.deletedOrders });
+      }
     },
 
     saveMenu(push = true) {
@@ -1392,93 +1784,391 @@
       if (push && state.syncCfg.mode !== 'local') this.pushRemote('menu', payload);
     },
 
+    savePoolSplit(push = true) {
+      try { localStorage.setItem(KEY_POOL_SPLIT, JSON.stringify(state.poolSplitMap)); } catch (e) {}
+      try { localStorage.setItem(KEY_POOL_META, JSON.stringify(state.poolSplitMeta)); } catch (e) {}
+      if (push && state.syncCfg.mode !== 'local') {
+        this.pushRemote('poolSplit', { map: state.poolSplitMap, meta: state.poolSplitMeta });
+      }
+    },
+
     saveSyncCfg() {
       try { localStorage.setItem(KEY_SYNC, JSON.stringify({ cfg: state.syncCfg, queue: state.syncQueue })); } catch (e) {}
       this.updateStatusUI();
+      this.renderLanBanner();
     },
 
     async pushRemote(key, payload) {
       try {
         if (state.syncCfg.mode === 'firebase' && state.syncCfg.fbUrl) {
-          const url = this.getFbUrl(key);
-          const res = await fetch(url, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-          });
-          if (!res.ok) {
-            const errTxt = await res.text().catch(() => '');
-            throw new Error(`HTTP ${res.status} ${errTxt.slice(0, 80)}`);
+          if (key === 'orders') {
+            // Firebase 寫入前先拉一次遠端逐筆合併，保護店外／其他平板新增的訂單不被洗掉
+            let remoteOrders = [];
+            let remoteDel = {};
+            try {
+              const [ro, rd] = await Promise.all([
+                fetch(this.getFbUrl('orders')),
+                fetch(this.getFbUrl('deletedOrders'))
+              ]);
+              if (ro.ok) { const d = await ro.json(); if (Array.isArray(d)) remoteOrders = d; }
+              if (rd.ok) { const d = await rd.json(); if (d && typeof d === 'object') remoteDel = d; }
+            } catch (e) {}
+            const merged = this.mergeOrders(state.orders, state.deletedOrders, remoteOrders, remoteDel);
+            state.orders = merged.orders;
+            state.deletedOrders = merged.deletedOrders;
+            this._refreshOrderHashes(state.orders);
+            try { localStorage.setItem(KEY_ORDERS, JSON.stringify(state.orders)); } catch (e) {}
+            try { localStorage.setItem(KEY_DELETED, JSON.stringify(state.deletedOrders)); } catch (e) {}
+
+            const [wo, wd] = await Promise.all([
+              fetch(this.getFbUrl('orders'), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(state.orders) }),
+              fetch(this.getFbUrl('deletedOrders'), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(state.deletedOrders) })
+            ]);
+            if (!wo.ok) throw new Error(`HTTP ${wo.status}`);
+            if (!wd.ok) throw new Error(`deletedOrders HTTP ${wd.status}`);
+          } else if (key === 'menu') {
+            let remoteMenu = null;
+            try {
+              const rm = await fetch(this.getFbUrl('menu'));
+              if (rm.ok) remoteMenu = await rm.json();
+            } catch (e) {}
+            const mergedMenu = remoteMenu ? this.mergeMenu(payload, remoteMenu) : payload;
+            // 保留本次本地更新的 menu，只合併其他裝置更新的估清狀態
+            if (remoteMenu && Array.isArray(remoteMenu.menu)) {
+              const remoteDishMap = new Map(remoteMenu.menu.map(d => [d.id, d]));
+              mergedMenu.menu = payload.menu.map(d => {
+                const rd = remoteDishMap.get(d.id);
+                if (rd && Number(rd.availUpdatedAt || 0) > Number(d.availUpdatedAt || 0)) {
+                  return { ...d, available: rd.available, availUpdatedAt: rd.availUpdatedAt };
+                }
+                return d;
+              });
+              mergedMenu.categories = payload.categories;
+              mergedMenu.platterPlates = payload.platterPlates;
+            }
+            state.menu = mergedMenu.menu;
+            try { localStorage.setItem(KEY_MENU, JSON.stringify(mergedMenu)); } catch (e) {}
+            const res = await fetch(this.getFbUrl('menu'), {
+              method: 'PUT', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(mergedMenu)
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          } else {
+            const res = await fetch(this.getFbUrl(key), {
+              method: 'PUT', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
           }
-        } else if (state.syncCfg.mode === 'lan' && state.syncCfg.lanUrl) {
-          const url = `${state.syncCfg.lanUrl.replace(/\/$/, '')}/api/${key}`;
-          const res = await fetch(url, {
+        } else if (state.syncCfg.mode === 'lan') {
+          const base = this.getLanApiBase();
+          if (!state.isHostedOnLan && !base) throw new Error('未設定區網主機網址');
+          const res = await fetch(`${base}/api/${key}`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
           });
           if (!res.ok) throw new Error(`區網寫入失敗 (HTTP ${res.status})`);
+          const data = await res.json().catch(() => ({}));
+          if (data.status) state.lanStatus = data.status;
         }
         state.lastSyncAt = new Date().toLocaleTimeString('zh-TW', { hour12: false });
         state.syncQueue = state.syncQueue.filter(q => q.key !== key);
         this.saveSyncCfg();
       } catch (err) {
-        state.syncQueue.push({ key, time: new Date().toLocaleTimeString('zh-TW', { hour12: false }) });
+        if (!state.syncQueue.some(q => q.key === key)) {
+          state.syncQueue.push({ key, time: new Date().toLocaleTimeString('zh-TW', { hour12: false }) });
+        }
         this.saveSyncCfg();
-        showToast(`雲端寫入失敗：${err.message || err}`, 'warn');
+        showToast(`寫入失敗（已暫存待同步）：${err.message || err}`, 'warn');
       }
     },
 
-    async pullRemote(silent = false) {
+    async flushQueue() {
+      if (!state.syncQueue.length || state.syncCfg.mode === 'local') return;
+      const keys = [...new Set(state.syncQueue.map(q => q.key))];
+      for (const k of keys) {
+        if (k === 'orders') await this.pushRemote('orders', { orders: state.orders, deletedOrders: state.deletedOrders });
+        else if (k === 'menu') await this.pushRemote('menu', { categories: state.categories, menu: state.menu, platterPlates: state.platterPlates });
+        else if (k === 'poolSplit') await this.pushRemote('poolSplit', { map: state.poolSplitMap, meta: state.poolSplitMeta });
+      }
+    },
+
+    async pullRemote(silent = false, fromBackground = false) {
       if (state.syncCfg.mode === 'local') { if (!silent) showToast('目前為本機模式', 'info'); return; }
+      if (this._pulling) return;
+      this._pulling = true;
       try {
+        const beforeSig = JSON.stringify({ o: state.orders, m: state.menu, p: state.poolSplitMap });
+        let remoteOrders = null, remoteDel = {}, remoteMenu = null, remotePool = null;
+
         if (state.syncCfg.mode === 'firebase' && state.syncCfg.fbUrl) {
-          const [ro, rm] = await Promise.all([
+          const [ro, rd, rm, rp] = await Promise.all([
             fetch(this.getFbUrl('orders')),
-            fetch(this.getFbUrl('menu'))
+            fetch(this.getFbUrl('deletedOrders')).catch(() => null),
+            fetch(this.getFbUrl('menu')),
+            fetch(this.getFbUrl('poolSplit')).catch(() => null)
           ]);
           if (!ro.ok) throw new Error(`orders 讀取失敗 (HTTP ${ro.status})`);
           if (!rm.ok) throw new Error(`menu 讀取失敗 (HTTP ${rm.status})`);
-          const oData = await ro.json();
-          const mData = await rm.json();
-          if (Array.isArray(oData)) state.orders = normalizeOrders(oData);
-          if (mData && Array.isArray(mData.menu)) {
-            state.categories = mData.categories || state.categories;
-            state.menu = mData.menu;
-            if (Array.isArray(mData.platterPlates) && mData.platterPlates.length) {
-              state.platterPlates = mData.platterPlates;
-            }
+          remoteOrders = await ro.json();
+          remoteDel = (rd && rd.ok) ? (await rd.json() || {}) : {};
+          remoteMenu = await rm.json();
+          remotePool = (rp && rp.ok) ? (await rp.json() || null) : null;
+        } else if (state.syncCfg.mode === 'lan') {
+          const base = this.getLanApiBase();
+          if (!state.isHostedOnLan && !base) throw new Error('未設定區網主機網址');
+          const rb = await fetch(`${base}/api/bundle`);
+          if (rb.ok) {
+            const bundle = await rb.json();
+            remoteOrders = bundle.orders;
+            remoteDel = bundle.deletedOrders || {};
+            remoteMenu = bundle.menu;
+            remotePool = { map: bundle.poolSplit || {}, meta: bundle.poolSplitMeta || {} };
+            if (bundle.status) state.lanStatus = bundle.status;
+          } else {
+            // 相容舊版 server.js
+            const [ro, rm] = await Promise.all([fetch(`${base}/api/orders`), fetch(`${base}/api/menu`)]);
+            if (!ro.ok) throw new Error(`區網讀取失敗 (HTTP ${ro.status})`);
+            remoteOrders = await ro.json();
+            if (rm.ok) remoteMenu = await rm.json();
           }
-        } else if (state.syncCfg.mode === 'lan' && state.syncCfg.lanUrl) {
-          const base = state.syncCfg.lanUrl.replace(/\/$/, '');
-          const [ro, rm] = await Promise.all([fetch(`${base}/api/orders`), fetch(`${base}/api/menu`)]);
-          if (ro.ok) { const o = await ro.json(); if (Array.isArray(o)) state.orders = normalizeOrders(o); }
-          if (rm.ok) { const m = await rm.json(); if (m?.menu) { state.categories = m.categories; state.menu = m.menu; } }
         }
-        this.saveOrders(false); this.saveMenu(false);
+
+        // 若有尚未推送出去的本機佇列，先做智慧合併而非覆蓋；若佇列為空，仍做合併保護
+        const hadPending = state.syncQueue.length > 0;
+        if (Array.isArray(remoteOrders)) {
+          if (hadPending) {
+            const merged = this.mergeOrders(state.orders, state.deletedOrders, remoteOrders, remoteDel);
+            state.orders = merged.orders;
+            state.deletedOrders = merged.deletedOrders;
+          } else {
+            // 遠端為主，同時併入刪除標記
+            const mergedDel = this._pruneDeleted({ ...state.deletedOrders, ...(remoteDel || {}) });
+            state.orders = normalizeOrders(remoteOrders).filter(o => {
+              const dTs = Number(mergedDel[o.id] || 0);
+              return !(dTs > 0 && dTs >= Number(o.updatedAt || 0));
+            });
+            state.deletedOrders = mergedDel;
+          }
+        }
+        if (remoteMenu && Array.isArray(remoteMenu.menu)) {
+          const mergedMenu = hadPending
+            ? this.mergeMenu({ categories: state.categories, menu: state.menu, platterPlates: state.platterPlates }, remoteMenu)
+            : remoteMenu;
+          state.categories = mergedMenu.categories || state.categories;
+          state.menu = mergedMenu.menu;
+          if (Array.isArray(mergedMenu.platterPlates) && mergedMenu.platterPlates.length) {
+            state.platterPlates = mergedMenu.platterPlates;
+          }
+        }
+        if (remotePool && typeof remotePool === 'object') {
+          const rMap = remotePool.map || (Array.isArray(remotePool) ? {} : remotePool);
+          const rMeta = remotePool.meta || {};
+          const mergedPool = this.mergePoolSplit(state.poolSplitMap, state.poolSplitMeta, rMap, rMeta);
+          state.poolSplitMap = mergedPool.map;
+          state.poolSplitMeta = mergedPool.meta;
+        }
+
+        this.saveOrders(false);
+        this.saveMenu(false);
+        this.savePoolSplit(false);
+
+        if (hadPending) {
+          this._pulling = false;
+          await this.flushQueue();
+        }
+
         state.lastSyncAt = new Date().toLocaleTimeString('zh-TW', { hour12: false });
-        state.syncQueue = [];
         this.saveSyncCfg();
-        renderApp();
+
+        const afterSig = JSON.stringify({ o: state.orders, m: state.menu, p: state.poolSplitMap });
+        if (!fromBackground || (afterSig !== beforeSig && !this._isUserEditing())) {
+          if (state.view === 'mobile' && state.mobileTab === 'soldout') {
+            renderMobile(true);
+          } else {
+            renderApp();
+          }
+        }
         if (!silent) showToast('同步完成！');
       } catch (e) {
         if (!silent) showToast(`連線失敗：${e.message || e}`, 'warn');
+      } finally {
+        this._pulling = false;
       }
+    },
+
+    async testConnections() {
+      const lines = [];
+      // 1. 測試 Firebase
+      if (state.syncCfg.fbUrl) {
+        const t0 = performance.now();
+        try {
+          const r = await fetch(this.getFbUrl('orders'), { cache: 'no-store' });
+          const ms = Math.round(performance.now() - t0);
+          if (r.ok) lines.push(`✅ Firebase 雲端：連線正常（${ms} ms）`);
+          else lines.push(`⚠️ Firebase 雲端：回應 HTTP ${r.status}`);
+        } catch (e) {
+          lines.push(`❌ Firebase 雲端：無法連線（外網可能斷線）`);
+        }
+      } else {
+        lines.push(`⚪ Firebase 雲端：尚未設定網址`);
+      }
+
+      // 2. 測試區網主機
+      if (state.isHostedOnLan) {
+        try {
+          const t0 = performance.now();
+          const r = await fetch('/api/status', { cache: 'no-store' });
+          const ms = Math.round(performance.now() - t0);
+          if (r.ok) {
+            const st = await r.json();
+            state.lanStatus = st;
+            lines.push(`✅ 區網主機：正常運作中（${ms} ms，已連線裝置 ${st.clients} 台）`);
+            lines.push(st.fbOnline
+              ? `🟢 主機外網狀態：可連 Firebase（上次鏡像 ${st.fbLastMirrorAt || '剛剛'}）`
+              : `🔴 主機外網狀態：離線中（區網持續接手服務）`);
+          } else {
+            lines.push(`⚠️ 區網主機：回應異常 (HTTP ${r.status})`);
+          }
+        } catch (e) {
+          lines.push(`❌ 區網主機：連線中斷，請確認櫃檯電腦伺服器是否開啟`);
+        }
+      } else if (location.protocol === 'https:') {
+        lines.push(`ℹ️ 區網主機（${state.syncCfg.lanUrl || '未設定'}）：因 iOS Safari 安全限制，無法在 HTTPS 頁面直接探測區網 HTTP，請點上方「📡 切換到區網主機備援」直接前往。`);
+      } else if (state.syncCfg.lanUrl) {
+        try {
+          const r = await fetch(`${state.syncCfg.lanUrl.replace(/\/+$/, '')}/api/status`, { cache: 'no-store' });
+          if (r.ok) lines.push(`✅ 區網主機：可連線`);
+          else lines.push(`⚠️ 區網主機：HTTP ${r.status}`);
+        } catch (e) {
+          lines.push(`❌ 區網主機：無法連線`);
+        }
+      }
+      state.syncDiagResult = lines.join('\n');
+      this.renderLanBanner();
+      if (state.view === 'mobile' && state.mobileTab === 'sync') renderMobile();
+      else renderSyncModal();
+    },
+
+    async openMergeModal() {
+      if (!state.isHostedOnLan && state.syncCfg.mode !== 'lan') {
+        showToast('請在區網備援頁面中執行合併回傳', 'warn');
+        return;
+      }
+      openModal(`
+        <div class="modal-header">
+          <h3 class="modal-title">🔀 復網安全合併回傳 Firebase</h3>
+          <button class="modal-close" data-action="close-modal">✕</button>
+        </div>
+        <div class="modal-body-scroll" style="text-align:center; padding:32px 16px;">
+          <div style="font-size:28px; margin-bottom:8px;">⏳</div>
+          <strong>正在比對區網與 Firebase 雲端資料差異...</strong>
+        </div>
+      `, '640px');
+      try {
+        const base = this.getLanApiBase();
+        const res = await fetch(`${base}/api/merge-preview`, { cache: 'no-store' });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        state.mergePreview = data;
+        state.mergeChoices = {};
+        (data.conflicts || []).forEach(c => { state.mergeChoices[c.id] = 'lan'; });
+        state.mergePushMenu = !!(data.dirty && data.dirty.menu);
+        renderMergeModal();
+      } catch (e) {
+        openModal(`
+          <div class="modal-header">
+            <h3 class="modal-title">🔀 復網合併預覽失敗</h3>
+            <button class="modal-close" data-action="close-modal">✕</button>
+          </div>
+          <div class="modal-body-scroll">
+            <p style="color:#dc2626; font-weight:800;">無法連線至 Firebase 取得比對資料：${escHtml(e.message || e)}</p>
+            <p style="font-size:13px; color:#475569;">請確認店內網路已恢復正常，且區網主機已填入正確的 Firebase URL。</p>
+          </div>
+          <div class="modal-footer">
+            <button class="btn" data-action="close-modal">關閉</button>
+            <button class="btn btn-blue" data-action="open-merge-modal">重試</button>
+          </div>
+        `, '520px');
+      }
+    },
+
+    async executeMergeToFirebase() {
+      const base = this.getLanApiBase();
+      try {
+        showToast('正在自動備份並安全合併回 Firebase...', 'info');
+        const res = await fetch(`${base}/api/merge-to-firebase`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            choices: state.mergeChoices || {},
+            pushMenu: !!state.mergePushMenu
+          })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        closeModal();
+        await this.pullRemote(true);
+        showToast(`✅ 合併完成！共 ${data.totalOrders} 筆（保留店外 ${data.preservedFromFb} 筆、併入區網 ${data.addedFromLan} 筆）`);
+      } catch (e) {
+        showToast(`合併失敗：${e.message || e}`, 'warn');
+      }
+    },
+
+    renderLanBanner() {
+      const root = document.getElementById('lan-banner-root');
+      if (!root) return;
+      if (state.syncCfg.mode !== 'lan') { root.innerHTML = ''; return; }
+      const st = state.lanStatus;
+      const hasDirty = !!(st && st.dirty && st.dirty.hasDirty);
+      const fbUp = !!(st && st.fbOnline);
+      if (fbUp && hasDirty) {
+        root.innerHTML = `
+          <div class="lan-banner is-recover">
+            <span>🟢 外網已恢復！區網有未回傳雲端的新異動（${escHtml((st.dirty.labels || []).join('、'))}）</span>
+            <div style="display:flex; gap:6px;">
+              <button class="btn btn-xs btn-green" data-action="open-merge-modal">🔀 預覽並合併回 Firebase</button>
+            </div>
+          </div>
+        `;
+      } else {
+        const sseTxt = state.lanSseConnected ? '即時同步中' : '輪詢同步中';
+        const dirtyTxt = hasDirty ? `｜待回傳：${(st.dirty.labels || []).join('、')}` : '｜與雲端一致';
+        root.innerHTML = `
+          <div class="lan-banner is-lan">
+            <span>📡 區網主機備援模式（${sseTxt}${dirtyTxt}）</span>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              ${hasDirty ? `<button class="btn btn-xs btn-green" data-action="open-merge-modal">🔀 合併回 Firebase</button>` : ''}
+              ${state.syncCfg.cloudUrl ? `<button class="btn btn-xs" data-action="goto-cloud-url">☁️ 回雲端版</button>` : ''}
+            </div>
+          </div>
+        `;
+      }
+    },
+
+    getStatusDotClass() {
+      if (state.syncQueue.length > 0) return 'dot-queue';
+      if (state.syncCfg.mode === 'firebase') return 'dot-cloud';
+      if (state.syncCfg.mode === 'lan') return 'dot-lan';
+      return 'dot-local';
+    },
+
+    getStatusLabel() {
+      if (state.syncQueue.length > 0) return `待同步(${state.syncQueue.length})`;
+      if (state.syncCfg.mode === 'firebase') return 'Firebase 雲端';
+      if (state.syncCfg.mode === 'lan') return state.lanStatus?.dirty?.hasDirty ? '區網(有新單)' : '區網主機';
+      return '本機離線';
     },
 
     updateStatusUI() {
       const dot = document.getElementById('sync-dot');
       const lbl = document.getElementById('sync-label');
-      if (!dot || !lbl) return;
-      dot.className = 'sync-dot';
-      if (state.syncQueue.length > 0) {
-        dot.classList.add('dot-queue'); lbl.textContent = `待同步(${state.syncQueue.length})`;
-      } else if (state.syncCfg.mode === 'firebase') {
-        dot.classList.add('dot-cloud'); lbl.textContent = 'Firebase 雲端';
-      } else if (state.syncCfg.mode === 'lan') {
-        dot.classList.add('dot-lan'); lbl.textContent = '區網主機';
-      } else {
-        dot.classList.add('dot-local'); lbl.textContent = '本機離線';
+      if (dot && lbl) {
+        dot.className = `sync-dot ${this.getStatusDotClass()}`;
+        lbl.textContent = this.getStatusLabel();
       }
+      const mDot = document.getElementById('m-nav-sync-dot');
+      if (mDot) mDot.className = `m-nav-dot ${this.getStatusDotClass()}`;
     }
   };
 
@@ -2057,8 +2747,12 @@
     `;
   }
 
-  function renderMobile() {
+  function renderMobile(preserveScroll = false) {
+    const prevCatScroll = preserveScroll ? (document.getElementById('m-sold-cats')?.scrollTop || 0) : 0;
+    const prevListScroll = preserveScroll ? (document.getElementById('m-sold-list')?.scrollTop || 0) : 0;
     const list = getFilteredOrders();
+    const allSinglesGlobal = state.menu.filter(m => m.mode !== 'set');
+    const soldoutTotalGlobal = allSinglesGlobal.filter(m => m.available === false).length;
     let content = '';
 
     if (state.mobileTab === 'orders') {
@@ -2129,8 +2823,8 @@
         </div>
       `;
     } else if (state.mobileTab === 'soldout') {
-      const allSingles = state.menu.filter(m => m.mode !== 'set');
-      const soldoutTotal = allSingles.filter(m => m.available === false).length;
+      const allSingles = allSinglesGlobal;
+      const soldoutTotal = soldoutTotalGlobal;
       const cats = state.categories.filter(c => c.id !== 'cat_set');
       const kw = state.mobileSoldoutSearch.trim().toLowerCase();
 
@@ -2142,29 +2836,29 @@
       });
 
       const renderDishRow = (m) => `
-        <div style="background:#fff; border:1.5px solid ${m.available===false?'#fca5a5':'#cbd5e1'}; border-radius:10px; padding:10px 12px; margin-bottom:7px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <div class="m-sold-item ${m.available===false?'is-off':''}">
           <div style="flex:1; min-width:0;">
-            <strong style="font-size:16px; display:block; ${m.available===false?'text-decoration:line-through; color:#94a3b8;':''}">${escHtml(m.name)}</strong>
-            <div style="display:flex; gap:5px; align-items:center; margin-top:3px; flex-wrap:wrap;">
+            <strong style="font-size:15.5px; display:block; line-height:1.25; word-break:break-word; ${m.available===false?'text-decoration:line-through; color:#94a3b8;':''}">${escHtml(m.name)}</strong>
+            <div style="display:flex; gap:4px; align-items:center; margin-top:3px; flex-wrap:wrap;">
               ${stBadge(m.station)}
               ${m.tag ? `<span class="tag-pill">${escHtml(m.tag)}</span>` : ''}
             </div>
           </div>
-          <button class="btn btn-sm ${m.available===false?'btn-red':'btn-green'}" style="min-width:78px;" data-action="toggle-avail" data-id="${m.id}">${m.available===false?'已售完':'供應中'}</button>
+          <button class="btn btn-sm ${m.available===false?'btn-red':'btn-green'}" style="min-width:74px; flex-shrink:0;" data-action="toggle-avail" data-id="${m.id}">${m.available===false?'已售完':'供應中'}</button>
         </div>
       `;
 
       let listHtml = '';
       if (filtered.length === 0) {
-        listHtml = `<div style="text-align:center; padding:36px 10px; color:#64748b; font-size:15px; font-weight:800;">${state.mobileSoldoutCat==='__soldout__'?'目前沒有已售完的菜色':'查無符合條件的菜色'}</div>`;
+        listHtml = `<div style="text-align:center; padding:44px 10px; color:#64748b; font-size:15px; font-weight:800;">${state.mobileSoldoutCat==='__soldout__'?'目前沒有已售完的菜色':'查無符合條件的菜色'}</div>`;
       } else if (state.mobileSoldoutCat === 'all' && !kw) {
         listHtml = cats.map(c => {
           const items = filtered.filter(m => m.catId === c.id);
           if (!items.length) return '';
           const cSold = items.filter(m => m.available === false).length;
           return `
-            <div style="margin-bottom:12px;">
-              <div style="font-size:14px; font-weight:900; color:#334155; padding:4px 6px; margin-bottom:6px; background:#e2e8f0; border-radius:6px; display:flex; justify-content:space-between;">
+            <div style="margin-bottom:10px;">
+              <div style="font-size:13.5px; font-weight:900; color:#334155; padding:4px 7px; margin-bottom:6px; background:#e2e8f0; border-radius:6px; display:flex; justify-content:space-between;">
                 <span>${escHtml(c.name)} (${items.length})</span>
                 ${cSold ? `<span style="color:#dc2626;">售完 ${cSold}</span>` : ''}
               </div>
@@ -2176,45 +2870,184 @@
         listHtml = filtered.map(renderDishRow).join('');
       }
 
+      const leftCatsHtml = `
+        <button class="m-sold-cat-btn ${state.mobileSoldoutCat==='all'?'active':''}" data-action="m-soldout-cat" data-cat="all">
+          <span>全部菜色</span>
+          <span class="m-sold-cat-meta">${allSingles.length} 道</span>
+        </button>
+        <button class="m-sold-cat-btn is-sold-tab ${state.mobileSoldoutCat==='__soldout__'?'active':''}" data-action="m-soldout-cat" data-cat="__soldout__">
+          <span>🚫 已售完</span>
+          <span class="m-sold-cat-meta">${soldoutTotal ? `<span class="m-sold-cat-pill">${soldoutTotal} 道</span>` : '0 道'}</span>
+        </button>
+        ${cats.map(c => {
+          const cItems = allSingles.filter(m => m.catId === c.id);
+          const cSold = cItems.filter(m => m.available === false).length;
+          return `
+            <button class="m-sold-cat-btn ${state.mobileSoldoutCat===c.id?'active':''}" data-action="m-soldout-cat" data-cat="${c.id}">
+              <span>${escHtml(c.name)}</span>
+              <span class="m-sold-cat-meta">${cItems.length}道${cSold ? ` <span class="m-sold-cat-pill">售完${cSold}</span>` : ''}</span>
+            </button>
+          `;
+        }).join('')}
+      `;
+
       content = `
-        <div style="background:#fff; border:1.5px solid #cbd5e1; border-radius:12px; padding:10px; margin-bottom:10px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-            <strong style="font-size:16px;">🚫 估清管理</strong>
-            <span class="pill ${soldoutTotal?'pill-orange':'pill-green'}" style="font-size:13px;">已售完 ${soldoutTotal} 道</span>
+        <div class="m-sold-head">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:8px;">
+            <div style="display:flex; align-items:center; gap:6px;">
+              <strong style="font-size:16px;">🚫 估清管理</strong>
+              <span class="pill ${soldoutTotal?'pill-orange':'pill-green'}" style="font-size:12.5px;">已售完 ${soldoutTotal} 道</span>
+            </div>
+            ${soldoutTotal > 0
+              ? `<button class="btn btn-xs btn-amber" data-action="ask-restore-all-avail">🔄 全部恢復</button>`
+              : ''}
           </div>
-          <input class="fc" style="width:100%; margin-bottom:8px;" placeholder="🔍 搜尋菜名..." value="${escHtml(state.mobileSoldoutSearch)}" data-action="m-soldout-search" />
-          <div class="pos-cats" style="padding:2px 0; border-bottom:none;">
-            <button class="pos-cat-btn ${state.mobileSoldoutCat==='all'?'active':''}" data-action="m-soldout-cat" data-cat="all">全部 (${allSingles.length})</button>
-            <button class="pos-cat-btn ${state.mobileSoldoutCat==='__soldout__'?'active':''}" style="${state.mobileSoldoutCat==='__soldout__'?'':'color:#dc2626; border-color:#fca5a5; background:#fff5f5;'}" data-action="m-soldout-cat" data-cat="__soldout__">已售完 (${soldoutTotal})</button>
-            ${cats.map(c => {
-              const cSold = allSingles.filter(m => m.catId === c.id && m.available === false).length;
-              return `<button class="pos-cat-btn ${state.mobileSoldoutCat===c.id?'active':''}" data-action="m-soldout-cat" data-cat="${c.id}">${escHtml(c.name)}${cSold ? ` (${cSold}售完)` : ''}</button>`;
-            }).join('')}
+          <div class="m-sold-search-box">
+            <input class="fc" placeholder="🔍 搜尋菜名..." value="${escHtml(state.mobileSoldoutSearch)}" data-action="m-soldout-search" />
+            ${state.mobileSoldoutSearch ? `<button class="m-sold-clear" type="button" data-action="m-soldout-clear" title="清除搜尋">✕</button>` : ''}
           </div>
         </div>
-        ${listHtml}
+        <div class="m-sold-split">
+          <div class="m-sold-cats" id="m-sold-cats">${leftCatsHtml}</div>
+          <div class="m-sold-list" id="m-sold-list">${listHtml}</div>
+        </div>
       `;
     } else {
+      const modeName = state.syncCfg.mode === 'firebase'
+        ? '☁️ Firebase 雲端（方案 A）'
+        : state.syncCfg.mode === 'lan'
+          ? '📡 區網主機備援（方案 B）'
+          : '📴 純本機離線';
+      const st = state.lanStatus;
+      const hasDirty = !!(st && st.dirty && st.dirty.hasDirty);
+      const fbOnline = !!(st && st.fbOnline);
+      const dotCls = DataSyncEngine.getStatusDotClass();
+
+      const recoveryCard = state.isHostedOnLan && hasDirty ? `
+        <div class="m-card" style="border-color:${fbOnline?'#22c55e':'#f59e0b'}; background:${fbOnline?'#f0fdf4':'#fffbeb'};">
+          <h4 style="margin:0 0 6px; color:${fbOnline?'#166534':'#92400e'};">
+            ${fbOnline ? '🟢 外網已恢復！可安全合併回 Firebase' : '🟠 區網有未回傳雲端的新異動'}
+          </h4>
+          <p style="font-size:13px; color:#334155; margin:0 0 10px; line-height:1.5;">
+            待回傳項目：<strong>${escHtml((st.dirty.labels || []).join('、'))}</strong>。<br>
+            系統會逐筆比對合併，<strong>完整保留店外新增的訂位</strong>並自動先備份雙邊資料。
+          </p>
+          <button class="btn btn-green" style="width:100%;" data-action="open-merge-modal">🔀 預覽差異並合併回 Firebase</button>
+        </div>
+      ` : '';
+
+      const switchCard = state.isHostedOnLan ? `
+        <div class="m-card" style="border-color:#7dd3fc;">
+          <h4 style="margin:0 0 6px;">📡 目前正使用區網熱備援主機</h4>
+          <div style="font-size:13px; color:#334155; line-height:1.55; margin-bottom:10px;">
+            <div>即時通道：<strong>${state.lanSseConnected ? '🟢 即時推送連線中' : '🟡 輪詢同步中'}</strong>${st ? `（線上 ${st.clients} 台裝置）` : ''}</div>
+            ${st?.fbLastMirrorAt ? `<div>上次鏡像雲端：<strong>${escHtml(st.fbLastMirrorAt)}</strong></div>` : ''}
+            ${st?.lanIps?.length ? `<div>本機區網網址：<code>${escHtml(st.lanIps[0])}</code></div>` : ''}
+          </div>
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            ${state.syncCfg.fbUrl ? `<button class="btn btn-green" style="width:100%;" data-action="open-merge-modal">🔀 比對並合併回 Firebase</button>` : ''}
+            ${state.syncCfg.cloudUrl ? `<button class="btn btn-blue" style="width:100%;" data-action="goto-cloud-url">☁️ 切回雲端主系統 (GitHub Pages)</button>` : ''}
+          </div>
+        </div>
+      ` : `
+        <div class="m-card" style="border-color:#93c5fd;">
+          <h4 style="margin:0 0 6px;">📡 斷網應急：一鍵切換至區網主機</h4>
+          <p style="font-size:13px; color:#475569; margin:0 0 10px; line-height:1.5;">
+            外網斷線時，點下方按鈕直接開啟櫃檯電腦區網版（同源 HTTP，<strong>不會被 iOS Safari 封鎖</strong>）。建議在區網頁按 Safari 分享 →「加入主畫面」建立備援圖示。
+          </p>
+          <button class="btn btn-blue" style="width:100%;" data-action="goto-lan-url">📡 切換到區網主機備援 (${escHtml(state.syncCfg.lanUrl || '未設定')})</button>
+        </div>
+      `;
+
       content = `
         <div class="m-card">
-          <h4 style="margin:0 0 8px;">☁️ 資料庫同步設定</h4>
-          <p style="font-size:13px; color:#475569; margin:0 0 10px;">目前模式：<strong>${state.syncCfg.mode}</strong></p>
-          <button class="btn btn-blue" style="width:100%;" data-action="open-sync">開啟完整連線設定（方案 A / B）</button>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <h4 style="margin:0; display:flex; align-items:center; gap:6px;">
+              <span class="sync-dot ${dotCls}" style="width:11px; height:11px;"></span>
+              <span>連線與備援中心</span>
+            </h4>
+            <span class="pill ${state.syncQueue.length?'pill-orange':(state.syncCfg.mode==='firebase'?'pill-green':'pill-blue')}">${escHtml(DataSyncEngine.getStatusLabel())}</span>
+          </div>
+          <div class="m-sync-grid">
+            <div class="m-sync-stat">
+              <div class="m-sync-stat-lbl">目前模式</div>
+              <div class="m-sync-stat-val">${modeName}</div>
+            </div>
+            <div class="m-sync-stat">
+              <div class="m-sync-stat-lbl">上次同步</div>
+              <div class="m-sync-stat-val">${escHtml(state.lastSyncAt || '尚未同步')}</div>
+            </div>
+            <div class="m-sync-stat">
+              <div class="m-sync-stat-lbl">待同步佇列</div>
+              <div class="m-sync-stat-val" style="color:${state.syncQueue.length?'#ea580c':'#16a34a'};">${state.syncQueue.length} 筆</div>
+            </div>
+            <div class="m-sync-stat">
+              <div class="m-sync-stat-lbl">目前訂位總數</div>
+              <div class="m-sync-stat-val">${state.orders.length} 筆</div>
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <button class="btn btn-navy" data-action="sync-pull">🔄 立即同步</button>
+            <button class="btn" data-action="sync-test">🩺 檢測連線</button>
+          </div>
+          ${state.syncDiagResult ? `<div class="m-sync-diag">${escHtml(state.syncDiagResult).replace(/\n/g, '<br>')}</div>` : ''}
+        </div>
+
+        ${recoveryCard}
+        ${switchCard}
+
+        <div class="m-card">
+          <button class="btn" style="width:100%; justify-content:space-between;" data-action="m-sync-toggle-adv">
+            <span>⚙️ 進階連線設定（Firebase / 區網網址）</span>
+            <span>${state.syncAdvOpen ? '▲ 收合' : '▼ 展開'}</span>
+          </button>
+          ${state.syncAdvOpen ? `
+            <div style="display:flex; flex-direction:column; gap:10px; margin-top:12px; padding-top:10px; border-top:1px solid #e2e8f0;">
+              <div>
+                <label style="font-weight:800; font-size:13px; display:block; margin-bottom:4px;">方案 A：Firebase Realtime Database URL</label>
+                <input id="ms-fb-url" class="fc" style="width:100%;" value="${escHtml(state.syncCfg.fbUrl || '')}" placeholder="https://xxxx.firebasedatabase.app/" />
+              </div>
+              <div>
+                <label style="font-weight:800; font-size:13px; display:block; margin-bottom:4px;">方案 B：櫃檯區網主機網址（固定 IP）</label>
+                <input id="ms-lan-url" class="fc" style="width:100%;" value="${escHtml(state.syncCfg.lanUrl || '')}" placeholder="http://192.168.1.100:3000" />
+              </div>
+              <div>
+                <label style="font-weight:800; font-size:13px; display:block; margin-bottom:4px;">雲端主系統網址（GitHub Pages）</label>
+                <input id="ms-cloud-url" class="fc" style="width:100%;" value="${escHtml(state.syncCfg.cloudUrl || '')}" placeholder="https://pinchun0314.github.io/longxing-pos/" />
+              </div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                <button class="btn btn-green" data-action="m-sync-save-fb">儲存並啟用方案 A</button>
+                <button class="btn btn-blue" data-action="m-sync-save-lan">儲存區網網址</button>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button class="btn btn-sm" style="flex:1;" data-action="open-sync">開啟完整電腦設定窗</button>
+                <button class="btn btn-sm" data-action="sync-local">切回本機離線</button>
+              </div>
+            </div>
+          ` : ''}
         </div>
       `;
     }
 
+    const syncDotCls = DataSyncEngine.getStatusDotClass();
     document.getElementById('app-root').innerHTML = `
       <div class="mobile-shell">
-        <div class="m-body">${content}</div>
+        <div class="m-body ${state.mobileTab==='soldout'?'is-soldout-body':''}">${content}</div>
         <nav class="m-nav">
           <button class="m-nav-btn ${state.mobileTab==='orders'?'active':''}" data-action="set-mtab" data-tab="orders"><span>📋</span><span>訂位</span></button>
           <button class="m-nav-btn ${state.mobileTab==='tables'?'active':''}" data-action="set-mtab" data-tab="tables"><span>🗺️</span><span>桌況</span></button>
-          <button class="m-nav-btn ${state.mobileTab==='soldout'?'active':''}" data-action="set-mtab" data-tab="soldout"><span>🚫</span><span>估清</span></button>
-          <button class="m-nav-btn ${state.mobileTab==='sync'?'active':''}" data-action="set-mtab" data-tab="sync"><span>☁️</span><span>連線</span></button>
+          <button class="m-nav-btn ${state.mobileTab==='soldout'?'active':''}" data-action="set-mtab" data-tab="soldout"><span>🚫${soldoutTotalGlobal ? `<b class="m-nav-badge">${soldoutTotalGlobal}</b>` : ''}</span><span>估清</span></button>
+          <button class="m-nav-btn ${state.mobileTab==='sync'?'active':''}" data-action="set-mtab" data-tab="sync"><span>☁️<b id="m-nav-sync-dot" class="m-nav-dot ${syncDotCls}"></b></span><span>連線</span></button>
         </nav>
       </div>
     `;
+
+    if (preserveScroll && state.mobileTab === 'soldout') {
+      const cEl = document.getElementById('m-sold-cats');
+      const lEl = document.getElementById('m-sold-list');
+      if (cEl) cEl.scrollTop = prevCatScroll;
+      if (lEl) lEl.scrollTop = prevListScroll;
+    }
   }
 
   // =========================================================================
@@ -3649,11 +4482,77 @@
   }
 
   // =========================================================================
-  // 12. 連線設定彈窗（方案 A Supabase + 預留方案 B 區網主機）
+  // 12. 連線設定彈窗（方案 A Firebase + 方案 B 區網熱備援 + 復網安全合併）
   // =========================================================================
-  const SUPA_SQL = `create table if not exists kv_store (\n  key text primary key,\n  value jsonb not null,\n  updated_at timestamptz default now()\n);\nalter table kv_store enable row level security;\ncreate policy "allow_all" on kv_store for all using (true) with check (true);`;
-  const LAN_SERVER_JS = `// 零相依 Node.js 區網主機 (雙擊 啟動區網伺服器.bat 執行)\n// 將 index.html (或 longxing_pos.html) 放在同資料夾，手機 Safari 直接開 http://電腦IP:3000\nconst http = require('http'), fs = require('fs'), path = require('path');\nconst DB = path.join(__dirname, 'longxing_db.json');\nlet data = fs.existsSync(DB) ? JSON.parse(fs.readFileSync(DB, 'utf8')) : { orders: [], menu: null };\nhttp.createServer((req, res) => {\n  res.setHeader('Access-Control-Allow-Origin', '*');\n  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');\n  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');\n  if (req.method === 'OPTIONS') return res.end();\n  if (req.url === '/' || req.url.startsWith('/?')) {\n    const f = ['index.html', 'longxing_pos.html'].map(n => path.join(__dirname, n)).find(p => fs.existsSync(p));\n    if (f) { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(fs.readFileSync(f)); }\n    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });\n    return res.end('找不到 index.html 或 longxing_pos.html，請將 HTML 檔案放在 server.js 同資料夾內');\n  }\n  if (req.url.startsWith('/api/')) {\n    const key = req.url.replace('/api/', '').split('?')[0];\n    res.setHeader('Content-Type', 'application/json; charset=utf-8');\n    if (req.method === 'GET') return res.end(JSON.stringify(data[key] ?? null));\n    let b = ''; req.on('data', c => b += c); req.on('end', () => {\n      try { data[key] = JSON.parse(b); fs.writeFileSync(DB, JSON.stringify(data)); res.end('{"ok":true}'); }\n      catch (e) { res.writeHead(400); res.end('{"ok":false}'); }\n    });\n    return;\n  }\n  res.writeHead(404); res.end('Not Found');\n}).listen(3000, '0.0.0.0', () => console.log('龍星區網主機已啟動: http://0.0.0.0:3000  (手機請連同WiFi並開啟 http://電腦IP:3000)'));`;
-  const LAN_BAT = `@echo off\nchcp 65001\nnode server.js\npause`;
+  const LAN_SERVER_JS = "// =========================================================================\n// 龍星餐廳 POS v17 — 零相依 Node.js 區網熱備援中繼伺服器\n// 執行方式：雙擊「啟動區網伺服器.bat」或於終端機執行 node server.js\n// 功能：\n//   1. 直接提供同資料夾內的 index.html（iOS Safari 同源連線，徹底避開 HTTPS→HTTP 封鎖）\n//   2. 平時有外網時每 20 秒自動鏡像 Firebase 至 longxing_db.json（熱備援）\n//   3. 斷網期間提供全店多台 iPhone / iPad 即時同步（SSE 推送 + 逐筆合併防覆蓋）\n//   4. 外網恢復時自動偵測，支援差異預覽、雙邊自動備份與安全三方合併回傳 Firebase\n// =========================================================================\nconst http = require('http');\nconst https = require('https');\nconst fs = require('fs');\nconst path = require('path');\nconst os = require('os');\n\nconst PORT = Number(process.env.PORT || 3000);\nconst DB_PATH = path.join(__dirname, 'longxing_db.json');\nconst CFG_PATH = path.join(__dirname, 'longxing_lan_config.json');\nconst BACKUP_DIR = path.join(__dirname, 'backups');\n\nconst DEFAULT_DB = {\n  version: 1,\n  orders: [],\n  deletedOrders: {},\n  menu: null,\n  poolSplit: {},\n  poolSplitMeta: {},\n  meta: {\n    ordersUpdatedAt: 0,\n    menuUpdatedAt: 0,\n    poolSplitUpdatedAt: 0,\n    lastMirrorAt: null,\n    lastMergeToFbAt: null\n  },\n  dirty: {\n    orders: false,\n    menu: false,\n    poolSplit: false\n  }\n};\n\nfunction loadJson(filePath, fallback) {\n  try {\n    if (fs.existsSync(filePath)) {\n      return JSON.parse(fs.readFileSync(filePath, 'utf8'));\n    }\n  } catch (e) {\n    console.error(`[讀取失敗] ${filePath}:`, e.message);\n  }\n  return JSON.parse(JSON.stringify(fallback));\n}\n\nfunction saveJsonAtomic(filePath, obj) {\n  const tmp = `${filePath}.tmp`;\n  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), 'utf8');\n  fs.renameSync(tmp, filePath);\n}\n\nlet cfg = loadJson(CFG_PATH, { fbUrl: '', cloudUrl: '' });\nlet db = (() => {\n  const loaded = loadJson(DB_PATH, DEFAULT_DB);\n  return {\n    ...DEFAULT_DB,\n    ...loaded,\n    orders: Array.isArray(loaded.orders) ? loaded.orders : [],\n    deletedOrders: (loaded.deletedOrders && typeof loaded.deletedOrders === 'object') ? loaded.deletedOrders : {},\n    poolSplit: (loaded.poolSplit && typeof loaded.poolSplit === 'object') ? loaded.poolSplit : {},\n    poolSplitMeta: (loaded.poolSplitMeta && typeof loaded.poolSplitMeta === 'object') ? loaded.poolSplitMeta : {},\n    meta: { ...DEFAULT_DB.meta, ...(loaded.meta || {}) },\n    dirty: { ...DEFAULT_DB.dirty, ...(loaded.dirty || {}) }\n  };\n})();\n\nlet fbOnline = false;\nlet fbLastCheckAt = null;\nlet fbLastError = '';\nconst sseClients = new Set();\n\nfunction getLanIps() {\n  const nets = os.networkInterfaces();\n  const ips = [];\n  for (const name of Object.keys(nets)) {\n    for (const net of nets[name] || []) {\n      if (net.family === 'IPv4' && !net.internal) {\n        ips.push(net.address);\n      }\n    }\n  }\n  return ips;\n}\n\nfunction getDirtySummary() {\n  const d = db.dirty || {};\n  const parts = [];\n  if (d.orders) parts.push('訂位訂單');\n  if (d.menu) parts.push('菜單／估清');\n  if (d.poolSplit) parts.push('水池拆分');\n  return {\n    hasDirty: parts.length > 0,\n    orders: !!d.orders,\n    menu: !!d.menu,\n    poolSplit: !!d.poolSplit,\n    labels: parts\n  };\n}\n\nfunction buildStatusPayload() {\n  return {\n    ok: true,\n    port: PORT,\n    lanIps: getLanIps().map(ip => `http://${ip}:${PORT}`),\n    fbUrl: cfg.fbUrl || '',\n    cloudUrl: cfg.cloudUrl || '',\n    fbOnline,\n    fbLastCheckAt,\n    fbLastError,\n    fbLastMirrorAt: db.meta.lastMirrorAt || null,\n    lastMergeToFbAt: db.meta.lastMergeToFbAt || null,\n    version: db.version || 1,\n    ordersCount: Array.isArray(db.orders) ? db.orders.length : 0,\n    dirty: getDirtySummary(),\n    clients: sseClients.size,\n    serverTime: new Date().toLocaleTimeString('zh-TW', { hour12: false })\n  };\n}\n\nfunction broadcastEvent(eventName, payload) {\n  const msg = `event: ${eventName}\\ndata: ${JSON.stringify(payload)}\\n\\n`;\n  for (const res of sseClients) {\n    try { res.write(msg); } catch (e) { sseClients.delete(res); }\n  }\n}\n\n// ==================== 合併演算法（與前端共用規則） ====================\nfunction pruneDeleted(delMap) {\n  const out = {};\n  const cutoff = Date.now() - 30 * 24 * 3600 * 1000;\n  for (const [id, ts] of Object.entries(delMap || {})) {\n    const n = Number(ts || 0);\n    if (n >= cutoff) out[id] = n;\n  }\n  return out;\n}\n\nfunction mergeOrdersData(baseOrders, baseDeleted, incomingOrders, incomingDeleted) {\n  const del = pruneDeleted({ ...(baseDeleted || {}) });\n  for (const [id, ts] of Object.entries(incomingDeleted || {})) {\n    del[id] = Math.max(Number(del[id] || 0), Number(ts || 0));\n  }\n  const map = new Map();\n  for (const o of (baseOrders || [])) {\n    if (!o || !o.id) continue;\n    map.set(o.id, o);\n  }\n  for (const o of (incomingOrders || [])) {\n    if (!o || !o.id) continue;\n    const prev = map.get(o.id);\n    if (!prev) {\n      map.set(o.id, o);\n    } else {\n      const prevTs = Number(prev.updatedAt || 0);\n      const nextTs = Number(o.updatedAt || 0);\n      if (nextTs >= prevTs) map.set(o.id, o);\n    }\n  }\n  const merged = [];\n  for (const [id, o] of map.entries()) {\n    const delTs = Number(del[id] || 0);\n    const ordTs = Number(o.updatedAt || 0);\n    if (delTs > 0 && delTs >= ordTs) continue;\n    merged.push(o);\n  }\n  return { orders: merged, deletedOrders: del };\n}\n\nfunction mergeMenuData(baseMenu, incomingMenu) {\n  if (!incomingMenu || !Array.isArray(incomingMenu.menu)) return baseMenu;\n  if (!baseMenu || !Array.isArray(baseMenu.menu)) return incomingMenu;\n  const baseDishMap = new Map(baseMenu.menu.map(d => [d.id, d]));\n  const mergedDishes = incomingMenu.menu.map(d => {\n    const prev = baseDishMap.get(d.id);\n    if (!prev) return d;\n    const prevAvTs = Number(prev.availUpdatedAt || 0);\n    const nextAvTs = Number(d.availUpdatedAt || 0);\n    if (prevAvTs > nextAvTs) {\n      return { ...d, available: prev.available, availUpdatedAt: prevAvTs };\n    }\n    return d;\n  });\n  return {\n    ...incomingMenu,\n    menu: mergedDishes,\n    categories: Array.isArray(incomingMenu.categories) ? incomingMenu.categories : baseMenu.categories,\n    platterPlates: Array.isArray(incomingMenu.platterPlates) && incomingMenu.platterPlates.length\n      ? incomingMenu.platterPlates\n      : (baseMenu.platterPlates || [])\n  };\n}\n\nfunction mergePoolSplitData(baseMap, baseMeta, incMap, incMeta) {\n  const outMap = { ...(baseMap || {}) };\n  const outMeta = { ...(baseMeta || {}) };\n  const keys = new Set([...Object.keys(outMap), ...Object.keys(incMap || {})]);\n  for (const k of keys) {\n    const bTs = Number(outMeta[k] || 0);\n    const iTs = Number((incMeta || {})[k] || 0);\n    if (Object.prototype.hasOwnProperty.call(incMap || {}, k)) {\n      if (!Object.prototype.hasOwnProperty.call(outMap, k) || iTs >= bTs) {\n        outMap[k] = !!incMap[k];\n        outMeta[k] = Math.max(bTs, iTs);\n      }\n    }\n  }\n  return { poolSplit: outMap, poolSplitMeta: outMeta };\n}\n\n// ==================== Firebase HTTPS 工具 ====================\nfunction normalizeFbBase(url) {\n  return String(url || '').trim().replace(/\\/+$/, '');\n}\n\nfunction fbRequest(method, key, bodyObj = null, timeoutMs = 8000) {\n  return new Promise((resolve, reject) => {\n    const base = normalizeFbBase(cfg.fbUrl);\n    if (!base) return reject(new Error('尚未設定 Firebase URL'));\n    const fullUrl = `${base}/longxing_pos/${encodeURIComponent(key)}.json`;\n    let u;\n    try { u = new URL(fullUrl); } catch (e) { return reject(new Error('Firebase URL 格式無效')); }\n    const mod = u.protocol === 'http:' ? http : https;\n    const payload = bodyObj !== null ? JSON.stringify(bodyObj) : null;\n    const req = mod.request({\n      hostname: u.hostname,\n      port: u.port || (u.protocol === 'http:' ? 80 : 443),\n      path: u.pathname + u.search,\n      method,\n      headers: payload ? {\n        'Content-Type': 'application/json',\n        'Content-Length': Buffer.byteLength(payload)\n      } : {}\n    }, (res) => {\n      let raw = '';\n      res.setEncoding('utf8');\n      res.on('data', chunk => raw += chunk);\n      res.on('end', () => {\n        if (res.statusCode >= 200 && res.statusCode < 300) {\n          try { resolve(raw ? JSON.parse(raw) : null); }\n          catch (e) { resolve(null); }\n        } else {\n          reject(new Error(`Firebase HTTP ${res.statusCode}: ${raw.slice(0, 100)}`));\n        }\n      });\n    });\n    req.setTimeout(timeoutMs, () => {\n      req.destroy(new Error('連線逾時'));\n    });\n    req.on('error', reject);\n    if (payload) req.write(payload);\n    req.end();\n  });\n}\n\nasync function fetchFirebaseAll() {\n  const [orders, deletedOrders, menu, poolSplitObj] = await Promise.all([\n    fbRequest('GET', 'orders'),\n    fbRequest('GET', 'deletedOrders').catch(() => null),\n    fbRequest('GET', 'menu'),\n    fbRequest('GET', 'poolSplit').catch(() => null)\n  ]);\n  return {\n    orders: Array.isArray(orders) ? orders : [],\n    deletedOrders: (deletedOrders && typeof deletedOrders === 'object') ? deletedOrders : {},\n    menu: (menu && typeof menu === 'object') ? menu : null,\n    poolSplit: (poolSplitObj && typeof poolSplitObj === 'object' && poolSplitObj.map) ? poolSplitObj.map : (poolSplitObj && typeof poolSplitObj === 'object' && !Array.isArray(poolSplitObj) ? poolSplitObj : {}),\n    poolSplitMeta: (poolSplitObj && typeof poolSplitObj === 'object' && poolSplitObj.meta) ? poolSplitObj.meta : {}\n  };\n}\n\nlet mirrorBusy = false;\nasync function checkAndMirrorFirebase(forcePull = false) {\n  if (mirrorBusy || !normalizeFbBase(cfg.fbUrl)) return;\n  mirrorBusy = true;\n  const prevOnline = fbOnline;\n  try {\n    const dirty = getDirtySummary();\n    if (dirty.hasDirty && !forcePull) {\n      // 有未回傳的區網異動：只探測外網是否恢復，絕不覆蓋區網資料\n      await fbRequest('GET', 'orders', null, 5000);\n      fbOnline = true;\n      fbLastError = '';\n      fbLastCheckAt = new Date().toLocaleTimeString('zh-TW', { hour12: false });\n      if (!prevOnline) {\n        console.log(`[外網恢復] 偵測到 Firebase 可連線，等待人工確認合併回傳`);\n        broadcastEvent('status', buildStatusPayload());\n      }\n    } else {\n      // 熱備援鏡像：從 Firebase 拉最新資料更新本機\n      const remote = await fetchFirebaseAll();\n      fbOnline = true;\n      fbLastError = '';\n      fbLastCheckAt = new Date().toLocaleTimeString('zh-TW', { hour12: false });\n\n      const prevStr = JSON.stringify({ o: db.orders, d: db.deletedOrders, m: db.menu, p: db.poolSplit });\n      if (remote.orders.length > 0 || db.orders.length === 0) {\n        db.orders = remote.orders;\n      }\n      db.deletedOrders = pruneDeleted(remote.deletedOrders);\n      if (remote.menu && Array.isArray(remote.menu.menu)) {\n        db.menu = remote.menu;\n      }\n      if (remote.poolSplit && typeof remote.poolSplit === 'object') {\n        db.poolSplit = remote.poolSplit;\n        db.poolSplitMeta = remote.poolSplitMeta || {};\n      }\n      db.meta.lastMirrorAt = fbLastCheckAt;\n      const nextStr = JSON.stringify({ o: db.orders, d: db.deletedOrders, m: db.menu, p: db.poolSplit });\n      if (prevStr !== nextStr) {\n        db.version = (db.version || 1) + 1;\n        saveJsonAtomic(DB_PATH, db);\n        broadcastEvent('update', { version: db.version, source: 'firebase-mirror', status: buildStatusPayload() });\n      } else {\n        saveJsonAtomic(DB_PATH, db);\n        if (!prevOnline) broadcastEvent('status', buildStatusPayload());\n      }\n    }\n  } catch (e) {\n    fbOnline = false;\n    fbLastError = e.message || String(e);\n    fbLastCheckAt = new Date().toLocaleTimeString('zh-TW', { hour12: false });\n    if (prevOnline) {\n      console.log(`[外網斷線] Firebase 無法連線 (${fbLastError})，區網主機持續待命`);\n      broadcastEvent('status', buildStatusPayload());\n    }\n  } finally {\n    mirrorBusy = false;\n  }\n}\n\nfunction orderSummary(o) {\n  return {\n    id: o.id,\n    date: o.date || '',\n    time: o.time || '',\n    name: o.name || '(未命名)',\n    tablesCount: Number(o.tablesCount || 1),\n    tables: Array.isArray(o.tables) ? o.tables : [],\n    itemsCount: Array.isArray(o.items) ? o.items.length : 0,\n    updatedAt: Number(o.updatedAt || 0)\n  };\n}\n\nfunction orderCoreEqual(a, b) {\n  const strip = (o) => {\n    const c = { ...o };\n    delete c.updatedAt;\n    return JSON.stringify(c);\n  };\n  return strip(a) === strip(b);\n}\n\nasync function computeMergePreview() {\n  const remote = await fetchFirebaseAll();\n  const fbMap = new Map(remote.orders.map(o => [o.id, o]));\n  const lanMap = new Map((db.orders || []).map(o => [o.id, o]));\n  const lanDel = db.deletedOrders || {};\n  const fbDel = remote.deletedOrders || {};\n\n  const onlyInLan = [];\n  const onlyInFb = [];\n  const updatedInLan = [];\n  const updatedInFb = [];\n  const deletedInLan = [];\n  const conflicts = [];\n\n  for (const [id, lanO] of lanMap.entries()) {\n    const fbO = fbMap.get(id);\n    if (!fbO) {\n      const fbDelTs = Number(fbDel[id] || 0);\n      if (fbDelTs > Number(lanO.updatedAt || 0)) {\n        // 雲端已刪且較新，視為衝突讓使用者決定\n        conflicts.push({ id, lan: orderSummary(lanO), fb: null, reason: '雲端已刪除，但區網有更新' });\n      } else {\n        onlyInLan.push(orderSummary(lanO));\n      }\n    } else if (!orderCoreEqual(lanO, fbO)) {\n      const lTs = Number(lanO.updatedAt || 0);\n      const fTs = Number(fbO.updatedAt || 0);\n      // 若兩邊都有時間戳且差異存在，列為衝突或更新\n      if (lTs > fTs) {\n        updatedInLan.push({ id, lan: orderSummary(lanO), fb: orderSummary(fbO) });\n      } else if (fTs > lTs) {\n        updatedInFb.push({ id, lan: orderSummary(lanO), fb: orderSummary(fbO) });\n      } else {\n        conflicts.push({ id, lan: orderSummary(lanO), fb: orderSummary(fbO), reason: '兩邊內容不同（無較新時間戳）' });\n      }\n    }\n  }\n\n  for (const [id, fbO] of fbMap.entries()) {\n    if (!lanMap.has(id)) {\n      const lanDelTs = Number(lanDel[id] || 0);\n      if (lanDelTs > 0 && lanDelTs >= Number(fbO.updatedAt || 0)) {\n        deletedInLan.push(orderSummary(fbO));\n      } else {\n        onlyInFb.push(orderSummary(fbO));\n      }\n    }\n  }\n\n  return {\n    ok: true,\n    fbCount: remote.orders.length,\n    lanCount: db.orders.length,\n    onlyInLan,\n    onlyInFb,\n    updatedInLan,\n    updatedInFb,\n    deletedInLan,\n    conflicts,\n    dirty: getDirtySummary(),\n    remote\n  };\n}\n\nfunction ensureBackupDir() {\n  if (!fs.existsSync(BACKUP_DIR)) fs.mkdirSync(BACKUP_DIR, { recursive: true });\n}\n\nasync function executeMergeToFirebase(options = {}) {\n  const preview = await computeMergePreview();\n  const remote = preview.remote;\n\n  // 1. 雙邊自動備份\n  ensureBackupDir();\n  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);\n  const fbBackupPath = path.join(BACKUP_DIR, `fb_before_merge_${stamp}.json`);\n  const lanBackupPath = path.join(BACKUP_DIR, `lan_before_merge_${stamp}.json`);\n  saveJsonAtomic(fbBackupPath, remote);\n  saveJsonAtomic(lanBackupPath, db);\n\n  // 2. 合併訂單\n  const choices = options.choices || {}; // { [orderId]: 'lan' | 'fb' }\n  const mergedResult = mergeOrdersData(remote.orders, remote.deletedOrders, db.orders, db.deletedOrders);\n\n  // 套用使用者對衝突項目的選擇\n  const fbMap = new Map(remote.orders.map(o => [o.id, o]));\n  const lanMap = new Map((db.orders || []).map(o => [o.id, o]));\n  const finalMap = new Map(mergedResult.orders.map(o => [o.id, o]));\n  for (const [id, pick] of Object.entries(choices)) {\n    if (pick === 'lan' && lanMap.has(id)) {\n      finalMap.set(id, { ...lanMap.get(id), updatedAt: Date.now() });\n      delete mergedResult.deletedOrders[id];\n    } else if (pick === 'fb') {\n      if (fbMap.has(id)) {\n        finalMap.set(id, fbMap.get(id));\n        delete mergedResult.deletedOrders[id];\n      } else {\n        finalMap.delete(id);\n      }\n    }\n  }\n  const finalOrders = Array.from(finalMap.values());\n  const finalDeleted = pruneDeleted(mergedResult.deletedOrders);\n\n  // 3. 合併水池拆分\n  const finalPool = mergePoolSplitData(remote.poolSplit, remote.poolSplitMeta, db.poolSplit, db.poolSplitMeta);\n\n  // 4. 合併菜單（僅在區網真的有異動或使用者指定時推送）\n  const pushMenu = options.pushMenu !== undefined ? !!options.pushMenu : !!db.dirty.menu;\n  let finalMenu = remote.menu || db.menu;\n  if (pushMenu && db.menu) {\n    finalMenu = mergeMenuData(remote.menu, db.menu);\n  }\n\n  // 5. 寫入 Firebase\n  await fbRequest('PUT', 'orders', finalOrders);\n  await fbRequest('PUT', 'deletedOrders', finalDeleted);\n  await fbRequest('PUT', 'poolSplit', { map: finalPool.poolSplit, meta: finalPool.poolSplitMeta });\n  if (pushMenu && finalMenu) {\n    await fbRequest('PUT', 'menu', finalMenu);\n  }\n\n  // 6. 更新本機 DB 並清除 dirty\n  db.orders = finalOrders;\n  db.deletedOrders = finalDeleted;\n  db.poolSplit = finalPool.poolSplit;\n  db.poolSplitMeta = finalPool.poolSplitMeta;\n  if (finalMenu) db.menu = finalMenu;\n  db.dirty = { orders: false, menu: false, poolSplit: false };\n  db.meta.lastMergeToFbAt = new Date().toLocaleTimeString('zh-TW', { hour12: false });\n  db.meta.lastMirrorAt = db.meta.lastMergeToFbAt;\n  db.version = (db.version || 1) + 1;\n  saveJsonAtomic(DB_PATH, db);\n\n  broadcastEvent('update', { version: db.version, source: 'merge-complete', status: buildStatusPayload() });\n\n  return {\n    ok: true,\n    totalOrders: finalOrders.length,\n    preservedFromFb: preview.onlyInFb.length,\n    addedFromLan: preview.onlyInLan.length,\n    pushedMenu: pushMenu,\n    backupFiles: [path.basename(fbBackupPath), path.basename(lanBackupPath)]\n  };\n}\n\n// ==================== HTTP 請求處理 ====================\nfunction readBody(req) {\n  return new Promise((resolve, reject) => {\n    let raw = '';\n    req.on('data', chunk => {\n      raw += chunk;\n      if (raw.length > 25 * 1024 * 1024) reject(new Error('Payload too large'));\n    });\n    req.on('end', () => resolve(raw));\n    req.on('error', reject);\n  });\n}\n\nfunction sendJson(res, status, obj) {\n  res.writeHead(status, {\n    'Content-Type': 'application/json; charset=utf-8',\n    'Cache-Control': 'no-store'\n  });\n  res.end(JSON.stringify(obj));\n}\n\nconst server = http.createServer(async (req, res) => {\n  res.setHeader('Access-Control-Allow-Origin', '*');\n  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,OPTIONS');\n  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');\n  if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }\n\n  const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);\n  const pathname = urlObj.pathname;\n\n  // 1. 提供主網頁（支援 iOS Safari 同源開啟，徹底避開 HTTPS→HTTP 封鎖）\n  if (pathname === '/' || pathname === '/index.html') {\n    const candidates = ['index.html', 'longxing_pos.html'];\n    const found = candidates.map(n => path.join(__dirname, n)).find(p => fs.existsSync(p));\n    if (found) {\n      res.writeHead(200, {\n        'Content-Type': 'text/html; charset=utf-8',\n        'Cache-Control': 'no-store'\n      });\n      return res.end(fs.readFileSync(found));\n    }\n    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });\n    return res.end('找不到 index.html，請將 index.html 放在與 server.js 相同的資料夾中。');\n  }\n\n  // 2. SSE 即時推送頻道\n  if (pathname === '/api/events') {\n    res.writeHead(200, {\n      'Content-Type': 'text/event-stream; charset=utf-8',\n      'Cache-Control': 'no-cache, no-transform',\n      'Connection': 'keep-alive'\n    });\n    res.write(`event: status\\ndata: ${JSON.stringify(buildStatusPayload())}\\n\\n`);\n    sseClients.add(res);\n    const keepAlive = setInterval(() => {\n      try { res.write(': ping\\n\\n'); } catch (e) { clearInterval(keepAlive); sseClients.delete(res); }\n    }, 20000);\n    req.on('close', () => {\n      clearInterval(keepAlive);\n      sseClients.delete(res);\n    });\n    return;\n  }\n\n  // 3. 狀態查詢\n  if (pathname === '/api/status' && req.method === 'GET') {\n    return sendJson(res, 200, buildStatusPayload());\n  }\n\n  // 4. 伺服器設定（同步 Firebase URL / Cloud URL）\n  if (pathname === '/api/config') {\n    if (req.method === 'GET') return sendJson(res, 200, cfg);\n    if (req.method === 'POST') {\n      try {\n        const body = JSON.parse(await readBody(req) || '{}');\n        let changed = false;\n        if (typeof body.fbUrl === 'string' && body.fbUrl.trim() && body.fbUrl.trim() !== cfg.fbUrl) {\n          cfg.fbUrl = body.fbUrl.trim();\n          changed = true;\n        }\n        if (typeof body.cloudUrl === 'string' && body.cloudUrl.trim() && body.cloudUrl.trim() !== cfg.cloudUrl) {\n          cfg.cloudUrl = body.cloudUrl.trim();\n          changed = true;\n        }\n        if (changed) {\n          saveJsonAtomic(CFG_PATH, cfg);\n          checkAndMirrorFirebase(false);\n        }\n        return sendJson(res, 200, { ok: true, cfg, status: buildStatusPayload() });\n      } catch (e) {\n        return sendJson(res, 400, { ok: false, error: e.message });\n      }\n    }\n  }\n\n  // 5. 一次拉取完整資料包\n  if (pathname === '/api/bundle' && req.method === 'GET') {\n    return sendJson(res, 200, {\n      version: db.version,\n      orders: db.orders,\n      deletedOrders: db.deletedOrders,\n      menu: db.menu,\n      poolSplit: db.poolSplit,\n      poolSplitMeta: db.poolSplitMeta,\n      status: buildStatusPayload()\n    });\n  }\n\n  // 6. 立即觸發檢查外網／熱備援鏡像\n  if (pathname === '/api/mirror-now' && req.method === 'POST') {\n    await checkAndMirrorFirebase(false);\n    return sendJson(res, 200, buildStatusPayload());\n  }\n\n  // 7. 復網差異預覽與安全合併回傳 Firebase\n  if (pathname === '/api/merge-preview' && req.method === 'GET') {\n    try {\n      const preview = await computeMergePreview();\n      delete preview.remote;\n      return sendJson(res, 200, preview);\n    } catch (e) {\n      return sendJson(res, 502, { ok: false, error: e.message || '無法連線 Firebase' });\n    }\n  }\n\n  if (pathname === '/api/merge-to-firebase' && req.method === 'POST') {\n    try {\n      const body = JSON.parse(await readBody(req) || '{}');\n      const result = await executeMergeToFirebase(body);\n      return sendJson(res, 200, result);\n    } catch (e) {\n      return sendJson(res, 502, { ok: false, error: e.message || '合併回傳失敗' });\n    }\n  }\n\n  // 8. 相容原有 /api/orders、/api/menu、/api/poolSplit 讀寫（升級為逐筆合併）\n  if (pathname.startsWith('/api/')) {\n    const key = pathname.replace('/api/', '').split('/')[0];\n    if (req.method === 'GET') {\n      if (key === 'orders') return sendJson(res, 200, db.orders);\n      if (key === 'deletedOrders') return sendJson(res, 200, db.deletedOrders);\n      if (key === 'menu') return sendJson(res, 200, db.menu);\n      if (key === 'poolSplit') return sendJson(res, 200, { map: db.poolSplit, meta: db.poolSplitMeta });\n      return sendJson(res, 404, { ok: false, error: 'Unknown key' });\n    }\n\n    if (req.method === 'POST' || req.method === 'PUT') {\n      try {\n        const payload = JSON.parse(await readBody(req) || 'null');\n        if (key === 'orders') {\n          const incOrders = Array.isArray(payload) ? payload : (Array.isArray(payload?.orders) ? payload.orders : []);\n          const incDel = (!Array.isArray(payload) && payload?.deletedOrders) ? payload.deletedOrders : {};\n          const merged = mergeOrdersData(db.orders, db.deletedOrders, incOrders, incDel);\n          db.orders = merged.orders;\n          db.deletedOrders = merged.deletedOrders;\n          db.meta.ordersUpdatedAt = Date.now();\n          db.dirty.orders = true;\n        } else if (key === 'deletedOrders' && payload && typeof payload === 'object') {\n          const merged = mergeOrdersData(db.orders, db.deletedOrders, [], payload);\n          db.orders = merged.orders;\n          db.deletedOrders = merged.deletedOrders;\n          db.dirty.orders = true;\n        } else if (key === 'menu' && payload && Array.isArray(payload.menu)) {\n          db.menu = mergeMenuData(db.menu, payload);\n          db.meta.menuUpdatedAt = Date.now();\n          db.dirty.menu = true;\n        } else if (key === 'poolSplit' && payload && typeof payload === 'object') {\n          const incMap = payload.map || payload;\n          const incMeta = payload.meta || {};\n          const merged = mergePoolSplitData(db.poolSplit, db.poolSplitMeta, incMap, incMeta);\n          db.poolSplit = merged.poolSplit;\n          db.poolSplitMeta = merged.poolSplitMeta;\n          db.meta.poolSplitUpdatedAt = Date.now();\n          db.dirty.poolSplit = true;\n        } else {\n          return sendJson(res, 400, { ok: false, error: 'Invalid payload' });\n        }\n\n        db.version = (db.version || 1) + 1;\n        saveJsonAtomic(DB_PATH, db);\n        broadcastEvent('update', { version: db.version, key, status: buildStatusPayload() });\n        return sendJson(res, 200, { ok: true, version: db.version, status: buildStatusPayload() });\n      } catch (e) {\n        return sendJson(res, 400, { ok: false, error: e.message });\n      }\n    }\n  }\n\n  res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });\n  res.end('Not Found');\n});\n\nserver.listen(PORT, '0.0.0.0', () => {\n  const ips = getLanIps();\n  console.log('==============================================================');\n  console.log('  龍星餐廳 POS v17 — 區網熱備援中繼伺服器已啟動！');\n  console.log('==============================================================');\n  if (ips.length) {\n    ips.forEach(ip => console.log(`  📱 手機 / iPad Safari 請開啟： http://${ip}:${PORT}`));\n  } else {\n    console.log(`  📱 本機測試網址： http://localhost:${PORT}`);\n  }\n  console.log(`  ☁️ 已設定 Firebase： ${cfg.fbUrl || '(尚未設定，手機開啟後會自動帶入)'}`);\n  console.log('  💡 提醒：若 iPhone 連不上，請在 Windows 防火牆允許 Node.js / TCP 3000');\n  console.log('==============================================================');\n\n  // 啟動後立即做一次外網檢查與鏡像，之後每 20 秒定期執行\n  checkAndMirrorFirebase(false);\n  setInterval(() => checkAndMirrorFirebase(false), 20000);\n});\n";
+  const LAN_BAT = "@echo off\r\nchcp 65001 >nul\r\ncd /d \"%~dp0\"\r\nwhere node >nul 2>nul\r\nif errorlevel 1 goto NO_NODE\r\nnode server.js\r\necho.\r\npause\r\nexit /b 0\r\n\r\n:NO_NODE\r\necho [ERROR] Node.js is not installed. Please install Node.js LTS from https://nodejs.org/\r\npause\r\nexit /b 1\r\n";
+
+  function renderMergeModal() {
+    const p = state.mergePreview;
+    if (!p) return;
+    const fmtOrd = (o) => `${escHtml(o.date)} ${escHtml(o.time)}｜<strong>${escHtml(o.name)}</strong>（${o.tablesCount}桌${o.tables?.length ? '：' + escHtml(o.tables.join(',')) : ''}｜${o.itemsCount}道）`;
+    const conflictsHtml = (p.conflicts || []).length ? `
+      <div style="margin-top:10px; border:1.5px solid #fca5a5; border-radius:10px; padding:10px; background:#fff5f5;">
+        <strong style="color:#b91c1c;">⚠️ 發現 ${p.conflicts.length} 筆雙邊同時異動，請選擇保留版本：</strong>
+        ${p.conflicts.map(c => {
+          const pick = state.mergeChoices[c.id] || 'lan';
+          return `
+            <div style="background:#fff; border:1px solid #fecaca; border-radius:8px; padding:8px; margin-top:8px; font-size:13px;">
+              <div style="color:#991b1b; font-weight:800; margin-bottom:4px;">${escHtml(c.reason || '兩邊內容不同')}</div>
+              <div style="margin-bottom:4px;">📡 區網版：${c.lan ? fmtOrd(c.lan) : '（已刪除）'}</div>
+              <div style="margin-bottom:6px;">☁️ 雲端版：${c.fb ? fmtOrd(c.fb) : '（已刪除）'}</div>
+              <div style="display:flex; gap:6px;">
+                <button class="btn btn-xs ${pick==='lan'?'btn-blue':''}" data-action="merge-pick" data-id="${c.id}" data-pick="lan">保留區網版</button>
+                <button class="btn btn-xs ${pick==='fb'?'btn-green':''}" data-action="merge-pick" data-id="${c.id}" data-pick="fb">保留雲端版</button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    ` : '';
+
+    const secList = (title, color, arr, mapper) => arr.length ? `
+      <div style="margin-top:8px; border:1px solid #cbd5e1; border-radius:8px; padding:8px; background:#fff;">
+        <div style="font-weight:900; font-size:13px; color:${color}; margin-bottom:4px;">${title}（${arr.length} 筆）</div>
+        <div style="font-size:12.5px; color:#334155; display:flex; flex-direction:column; gap:3px;">
+          ${arr.slice(0, 12).map(mapper).join('')}
+          ${arr.length > 12 ? `<div style="color:#64748b;">…其餘 ${arr.length - 12} 筆</div>` : ''}
+        </div>
+      </div>
+    ` : '';
+
+    openModal(`
+      <div class="modal-header">
+        <h3 class="modal-title">🔀 復網安全合併預覽（區網 ↔ Firebase）</h3>
+        <button class="modal-close" data-action="close-modal">✕</button>
+      </div>
+      <div class="modal-body-scroll" style="background:#f8fafc;">
+        <div style="background:#f0fdf4; border:1.5px solid #86efac; border-radius:10px; padding:10px; font-size:13px; color:#166534; line-height:1.55;">
+          <strong>✅ 安全保護機制已啟用：</strong>執行前會自動把「Firebase 原始檔」與「區網原始檔」雙邊備份至櫃檯電腦 <code>backups/</code> 資料夾，且<strong>自動完整保留你在店外新增的訂位</strong>，絕不整包覆蓋。
+        </div>
+        <div class="m-sync-grid" style="margin-top:10px;">
+          <div class="m-sync-stat"><div class="m-sync-stat-lbl">📡 區網新增（將併入）</div><div class="m-sync-stat-val" style="color:#2563eb;">+${(p.onlyInLan||[]).length} 筆</div></div>
+          <div class="m-sync-stat"><div class="m-sync-stat-lbl">☁️ 店外新增（自動保留）</div><div class="m-sync-stat-val" style="color:#16a34a;">+${(p.onlyInFb||[]).length} 筆</div></div>
+          <div class="m-sync-stat"><div class="m-sync-stat-lbl">✏️ 區網更新 / 雲端更新</div><div class="m-sync-stat-val">${(p.updatedInLan||[]).length} / ${(p.updatedInFb||[]).length} 筆</div></div>
+          <div class="m-sync-stat"><div class="m-sync-stat-lbl">🗑️ 區網已刪除</div><div class="m-sync-stat-val" style="color:#dc2626;">${(p.deletedInLan||[]).length} 筆</div></div>
+        </div>
+        ${secList('📡 區網期間新增的訂單（將上傳至 Firebase）', '#1d4ed8', p.onlyInLan || [], o => `<div>• ${fmtOrd(o)}</div>`)}
+        ${secList('☁️ 店外透過 Firebase 新增的訂單（將完整保留）', '#15803d', p.onlyInFb || [], o => `<div>• ${fmtOrd(o)}</div>`)}
+        ${secList('✏️ 區網有較新修改的訂單', '#0369a1', p.updatedInLan || [], x => `<div>• ${fmtOrd(x.lan)}</div>`)}
+        ${secList('☁️ 雲端有較新修改的訂單（保留雲端新版）', '#047857', p.updatedInFb || [], x => `<div>• ${fmtOrd(x.fb)}</div>`)}
+        ${secList('🗑️ 區網期間刪除的訂單（將同步移除）', '#b91c1c', p.deletedInLan || [], o => `<div>• ${fmtOrd(o)}</div>`)}
+        ${conflictsHtml}
+        <label style="display:flex; align-items:center; gap:8px; margin-top:12px; padding:9px 10px; background:#fff; border:1px solid #cbd5e1; border-radius:8px; font-size:13px; font-weight:800; cursor:pointer;">
+          <input type="checkbox" data-action="merge-toggle-menu" ${state.mergePushMenu ? 'checked' : ''} style="width:17px; height:17px;" />
+          <span>一併將區網的菜單／估清異動合併回 Firebase${p.dirty?.menu ? '（偵測到斷網期間有修改）' : '（未偵測到異動，建議保留雲端菜單）'}</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" data-action="close-modal">取消</button>
+        <button class="btn btn-green" data-action="do-merge-to-fb">✅ 自動備份並安全合併回 Firebase</button>
+      </div>
+    `, '660px');
+  }
 
   function renderSyncModal() {
     let body = '';
@@ -3662,49 +4561,77 @@
         <div style="display:flex; flex-direction:column; gap:8px;">
           <label style="font-weight:800; font-size:13px;">Firebase Realtime Database URL</label>
           <input id="s-fb-url" class="fc" value="${escHtml(state.syncCfg.fbUrl || '')}" placeholder="https://xxxx-default-rtdb.asia-southeast1.firebasedatabase.app/" />
-          <div style="font-size:12px; color:#64748b;">免 SQL、免 Key，只需在 Firebase 建立 Realtime Database（測試模式）並貼上網址即可。</div>
+          <div style="font-size:12px; color:#64748b;">平時全店與店外手機共用 Firebase（支援每 22 秒自動背景合併刷新）。</div>
           <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:4px;">
             <button class="btn btn-green" data-action="sync-save-fb">啟用方案 A（Firebase）</button>
+            <button class="btn" data-action="sync-test">🩺 檢測連線</button>
           </div>
+          ${state.syncDiagResult ? `<div class="m-sync-diag">${escHtml(state.syncDiagResult).replace(/\n/g, '<br>')}</div>` : ''}
         </div>
       `;
     } else if (state.syncTab === 'lan') {
+      const st = state.lanStatus;
       body = `
-        <div style="display:flex; flex-direction:column; gap:8px;">
-          <label style="font-weight:800; font-size:13px;">區網主機網址（斷網備援）</label>
+        <div style="display:flex; flex-direction:column; gap:9px;">
+          <div style="background:#eff6ff; border:1px solid #93c5fd; border-radius:8px; padding:9px 10px; font-size:12.5px; color:#1e3a8a; line-height:1.55;">
+            <strong>📱 iOS（iPhone / iPad）斷網最佳實戰：</strong><br>
+            1. 櫃檯電腦常駐開啟 <code>啟動區網伺服器.bat</code>（平時自動每 20 秒鏡像 Firebase 熱備援）。<br>
+            2. 斷網時點擊下方「📡 直接開啟區網備援頁」，由同源 <code>http://櫃檯IP:3000</code> 開啟，徹底避開 iOS Safari HTTPS→HTTP 封鎖。<br>
+            3. 復網後點「🔀 預覽並合併回 Firebase」，自動保留你在店外新增的訂位！
+          </div>
+          <label style="font-weight:800; font-size:13px;">櫃檯區網主機網址（建議路由器綁定固定 IP）</label>
           <input id="s-lan" class="fc" value="${escHtml(state.syncCfg.lanUrl)}" placeholder="http://192.168.1.100:3000" />
+          <label style="font-weight:800; font-size:13px;">雲端主系統網址（復網切回用）</label>
+          <input id="s-cloud-url" class="fc" value="${escHtml(state.syncCfg.cloudUrl || '')}" placeholder="https://pinchun0314.github.io/longxing-pos/" />
+          ${st ? `
+            <div style="font-size:12.5px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:8px 10px; line-height:1.5;">
+              <div>主機狀態：<strong>${st.fbOnline ? '🟢 外網正常' : '🔴 外網斷線'}</strong>｜連線裝置：<strong>${st.clients} 台</strong>｜上次鏡像：<strong>${escHtml(st.fbLastMirrorAt || '尚無')}</strong></div>
+              ${st.lanIps?.length ? `<div>本機區網網址：<code>${escHtml(st.lanIps.join(' / '))}</code></div>` : ''}
+            </div>
+          ` : ''}
           <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:4px;">
-            <button class="btn btn-blue" data-action="sync-save-lan">啟用方案 B（區網主機）</button>
-            <button class="btn" data-action="dl-server">⬇️ 下載 server.js</button>
+            <button class="btn btn-blue" data-action="sync-save-lan">儲存區網設定</button>
+            ${state.isHostedOnLan
+              ? `<button class="btn btn-green" data-action="open-merge-modal">🔀 預覽並合併回 Firebase</button>
+                 <button class="btn" data-action="goto-cloud-url">☁️ 切回雲端版</button>`
+              : `<button class="btn btn-amber" data-action="goto-lan-url">📡 直接開啟區網備援頁</button>`}
+            <button class="btn" data-action="dl-server">⬇️ 下載 v17 server.js</button>
             <button class="btn" data-action="dl-bat">⬇️ 下載 啟動區網伺服器.bat</button>
           </div>
         </div>
       `;
     } else if (state.syncTab === 'queue') {
       body = `
-        <p style="font-size:13px; margin-top:0;">目前待送佇列：<strong>${state.syncQueue.length}</strong> 筆｜上次同步：${state.lastSyncAt || '尚未同步'}</p>
-        <button class="btn" data-action="sync-local">切換回純本機離線模式</button>
+        <p style="font-size:13px; margin-top:0;">目前模式：<strong>${escHtml(DataSyncEngine.getStatusLabel())}</strong>｜待送佇列：<strong>${state.syncQueue.length}</strong> 筆｜上次同步：${state.lastSyncAt || '尚未同步'}</p>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-navy" data-action="sync-pull">🔄 立即同步並重送佇列</button>
+          <button class="btn" data-action="sync-local">切換回純本機離線模式</button>
+        </div>
       `;
     } else {
       body = `
-        <p style="font-size:13px; margin-top:0;">手動從雲端或區網主機拉取最新訂位與菜單資料：</p>
-        <button class="btn btn-navy" data-action="sync-pull">🔄 立即同步資料</button>
+        <p style="font-size:13px; margin-top:0;">手動從雲端或區網主機拉取並智慧合併最新訂位、菜單與水池拆分資料：</p>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-navy" data-action="sync-pull">🔄 立即同步資料</button>
+          <button class="btn" data-action="sync-test">🩺 一鍵連線檢測</button>
+        </div>
+        ${state.syncDiagResult ? `<div class="m-sync-diag">${escHtml(state.syncDiagResult).replace(/\n/g, '<br>')}</div>` : ''}
       `;
     }
 
     openModal(`
       <div class="modal-header">
-        <h3 class="modal-title">☁️ 資料庫連線與雙備援設定</h3>
+        <h3 class="modal-title">☁️ 資料庫連線與雙備援設定 (v17)</h3>
         <button class="modal-close" data-action="close-modal">✕</button>
       </div>
       <div style="flex:0 0 auto; padding:8px 12px; background:#f8fafc; border-bottom:1px solid #cbd5e1; display:flex; gap:6px; flex-wrap:wrap;">
         <button class="btn btn-xs ${state.syncTab==='firebase'?'btn-navy':''}" data-action="sync-tab" data-t="firebase">方案 A：Firebase</button>
-        <button class="btn btn-xs ${state.syncTab==='lan'?'btn-navy':''}" data-action="sync-tab" data-t="lan">方案 B：區網主機</button>
+        <button class="btn btn-xs ${state.syncTab==='lan'?'btn-navy':''}" data-action="sync-tab" data-t="lan">方案 B：區網熱備援</button>
         <button class="btn btn-xs ${state.syncTab==='queue'?'btn-navy':''}" data-action="sync-tab" data-t="queue">佇列與模式</button>
         <button class="btn btn-xs ${state.syncTab==='manual'?'btn-navy':''}" data-action="sync-tab" data-t="manual">手動同步</button>
       </div>
       <div class="modal-body-scroll">${body}</div>
-    `, '620px');
+    `, '640px');
   }
 
   // =========================================================================
@@ -3785,7 +4712,7 @@
     if (act === 'm-soldout-search') {
       const pos = el.selectionStart;
       state.mobileSoldoutSearch = el.value;
-      renderMobile();
+      renderMobile(true);
       const inp = document.querySelector('[data-action="m-soldout-search"]');
       if (inp) { inp.focus(); try { inp.setSelectionRange(pos, pos); } catch (err) {} }
       return;
@@ -3879,7 +4806,51 @@
       renderApp(); return;
     }
     if (act === 'set-mtab') { state.mobileTab = el.dataset.tab; renderMobile(); return; }
-    if (act === 'm-soldout-cat') { state.mobileSoldoutCat = el.dataset.cat; renderMobile(); return; }
+    if (act === 'm-soldout-cat') {
+      const prevCatScroll = document.getElementById('m-sold-cats')?.scrollTop || 0;
+      state.mobileSoldoutCat = el.dataset.cat;
+      renderMobile(false);
+      const cEl = document.getElementById('m-sold-cats');
+      if (cEl) cEl.scrollTop = prevCatScroll;
+      return;
+    }
+    if (act === 'm-soldout-clear') {
+      state.mobileSoldoutSearch = '';
+      renderMobile(true);
+      const inp = document.querySelector('[data-action="m-soldout-search"]');
+      if (inp) inp.focus();
+      return;
+    }
+    if (act === 'ask-restore-all-avail') {
+      const cnt = state.menu.filter(m => m.mode !== 'set' && m.available === false).length;
+      if (!cnt) return;
+      openSubModal(`
+        <div class="modal-header"><h3 class="modal-title">🔄 全部恢復供應？</h3><button class="modal-close" data-action="close-sub">✕</button></div>
+        <div class="modal-body-scroll">將把目前 <strong>${cnt} 道</strong>已售完菜色全部改回「供應中」並同步至所有裝置。</div>
+        <div class="modal-footer">
+          <button class="btn" data-action="close-sub">取消</button>
+          <button class="btn btn-green" data-action="do-restore-all-avail">確定全部恢復</button>
+        </div>
+      `, '380px');
+      return;
+    }
+    if (act === 'do-restore-all-avail') {
+      const now = Date.now();
+      let changed = 0;
+      state.menu.forEach(m => {
+        if (m.mode !== 'set' && m.available === false) {
+          m.available = true;
+          m.availUpdatedAt = now;
+          changed++;
+        }
+      });
+      if (changed) DataSyncEngine.saveMenu();
+      closeSubModal();
+      if (state.view === 'mobile' && state.mobileTab === 'soldout') renderMobile(true);
+      else renderApp();
+      showToast(`已恢復 ${changed} 道菜色供應！`);
+      return;
+    }
     if (act === 'shift-date') { state.filterDate = shiftRoc(state.filterDate, Number(el.dataset.delta)); state.showAllDates = false; renderApp(); return; }
     if (act === 'goto-today') {
       const now = new Date();
@@ -3990,6 +4961,7 @@
       return;
     }
     if (act === 'do-del-order') {
+      DataSyncEngine.markOrderDeleted(el.dataset.id);
       state.orders = state.orders.filter(x => x.id !== el.dataset.id);
       DataSyncEngine.saveOrders(); closeSubModal(); renderApp(); showToast('已刪除', 'warn'); return;
     }
@@ -4491,7 +5463,13 @@
     if (act === 'adm-sel-set') { state.adminSelSetId = el.dataset.id; renderAdminModal(); return; }
     if (act === 'toggle-avail') {
       const m = state.menu.find(x => x.id === el.dataset.id);
-      if (m) { m.available = m.available === false ? true : false; DataSyncEngine.saveMenu(); if (state.view === 'mobile' && state.mobileTab === 'soldout') renderMobile(); else renderAdminModal(); }
+      if (m) {
+        m.available = m.available === false ? true : false;
+        m.availUpdatedAt = Date.now();
+        DataSyncEngine.saveMenu();
+        if (state.view === 'mobile' && state.mobileTab === 'soldout') renderMobile(true);
+        else renderAdminModal();
+      }
       return;
     }
     if (act === 'adm-toggle-st') {
@@ -4818,31 +5796,84 @@
       return;
     }
 
-    // 同步彈窗
+    // 同步彈窗與手機連線中心
     if (act === 'open-sync') { renderSyncModal(); return; }
     if (act === 'sync-tab') { state.syncTab = el.dataset.t; renderSyncModal(); return; }
-    if (act === 'sync-save-fb') {
-      const fbUrl = (document.getElementById('s-fb-url')?.value || '').trim();
-      if (!fbUrl) { showToast('請貼上 Firebase Realtime Database URL', 'warn'); return; }
-      state.syncCfg.mode = 'firebase';
-      state.syncCfg.fbUrl = fbUrl;
-      DataSyncEngine.saveSyncCfg();
-      showToast('已啟用 Firebase 雲端模式，正在同步...');
-      DataSyncEngine.pullRemote(false);
+    if (act === 'm-sync-toggle-adv') { state.syncAdvOpen = !state.syncAdvOpen; renderMobile(); return; }
+    if (act === 'sync-test') { DataSyncEngine.testConnections(); return; }
+    if (act === 'open-merge-modal') { DataSyncEngine.openMergeModal(); return; }
+    if (act === 'merge-pick') {
+      state.mergeChoices[el.dataset.id] = el.dataset.pick;
+      renderMergeModal();
       return;
     }
-    if (act === 'sync-save-lan') {
-      state.syncCfg.mode = 'lan';
-      state.syncCfg.lanUrl = (document.getElementById('s-lan')?.value || '').trim();
+    if (act === 'do-merge-to-fb') { DataSyncEngine.executeMergeToFirebase(); return; }
+    if (act === 'goto-lan-url') {
+      const lanInput = document.getElementById('s-lan')?.value || document.getElementById('ms-lan-url')?.value;
+      if (lanInput && lanInput.trim()) {
+        state.syncCfg.lanUrl = lanInput.trim();
+        DataSyncEngine.saveSyncCfg();
+      }
+      const target = DataSyncEngine.buildSwitchUrl(state.syncCfg.lanUrl);
+      if (!target) { showToast('請先在進階設定填入櫃檯區網主機網址（例如 http://192.168.1.100:3000）', 'warn'); return; }
+      location.href = target;
+      return;
+    }
+    if (act === 'goto-cloud-url') {
+      const cInput = document.getElementById('s-cloud-url')?.value || document.getElementById('ms-cloud-url')?.value;
+      if (cInput && cInput.trim()) {
+        state.syncCfg.cloudUrl = cInput.trim();
+        DataSyncEngine.saveSyncCfg();
+      }
+      const target = DataSyncEngine.buildSwitchUrl(state.syncCfg.cloudUrl);
+      if (!target) { showToast('請先填入雲端主系統網址', 'warn'); return; }
+      location.href = target;
+      return;
+    }
+    if (act === 'sync-save-fb' || act === 'm-sync-save-fb') {
+      const fbUrl = (document.getElementById(act === 'm-sync-save-fb' ? 'ms-fb-url' : 's-fb-url')?.value || '').trim();
+      if (!fbUrl) { showToast('請貼上 Firebase Realtime Database URL', 'warn'); return; }
+      const lanVal = (document.getElementById('ms-lan-url')?.value || '').trim();
+      const cloudVal = (document.getElementById('ms-cloud-url')?.value || '').trim();
+      if (lanVal) state.syncCfg.lanUrl = lanVal;
+      if (cloudVal) state.syncCfg.cloudUrl = cloudVal;
+      state.syncCfg.fbUrl = fbUrl;
+      if (!state.isHostedOnLan) state.syncCfg.mode = 'firebase';
       DataSyncEngine.saveSyncCfg();
-      showToast('已啟用方案 B 區網主機模式');
-      DataSyncEngine.pullRemote(false);
+      if (state.isHostedOnLan) {
+        DataSyncEngine.pushLanConfig();
+        showToast('已同步 Firebase 設定至區網熱備援主機');
+      } else {
+        showToast('已啟用 Firebase 雲端模式，正在同步...');
+        DataSyncEngine.pullRemote(false);
+      }
+      if (state.view === 'mobile' && state.mobileTab === 'sync') renderMobile();
+      return;
+    }
+    if (act === 'sync-save-lan' || act === 'm-sync-save-lan') {
+      const lanUrl = (document.getElementById(act === 'm-sync-save-lan' ? 'ms-lan-url' : 's-lan')?.value || '').trim();
+      const cloudUrl = (document.getElementById(act === 'm-sync-save-lan' ? 'ms-cloud-url' : 's-cloud-url')?.value || '').trim();
+      if (!lanUrl) { showToast('請輸入區網主機網址（例如 http://192.168.1.100:3000）', 'warn'); return; }
+      state.syncCfg.lanUrl = lanUrl;
+      if (cloudUrl) state.syncCfg.cloudUrl = cloudUrl;
+      if (location.protocol !== 'https:') {
+        state.syncCfg.mode = 'lan';
+        DataSyncEngine.saveSyncCfg();
+        DataSyncEngine.startLanSse();
+        DataSyncEngine.pullRemote(false);
+        showToast('已啟用方案 B 區網主機模式');
+      } else {
+        DataSyncEngine.saveSyncCfg();
+        showToast('已儲存區網主機網址！斷網時點「切換到區網主機備援」即可前往');
+      }
+      if (state.view === 'mobile' && state.mobileTab === 'sync') renderMobile();
       return;
     }
     if (act === 'sync-local') {
       state.syncCfg.mode = 'local';
       DataSyncEngine.saveSyncCfg();
-      renderSyncModal();
+      if (state.view === 'mobile' && state.mobileTab === 'sync') renderMobile();
+      else renderSyncModal();
       showToast('已切換回純本機離線模式', 'info');
       return;
     }
@@ -4864,6 +5895,11 @@
     const el = e.target.closest('[data-action]');
     if (!el) return;
     const act = el.dataset.action;
+
+    if (act === 'merge-toggle-menu') {
+      state.mergePushMenu = !!el.checked;
+      return;
+    }
 
     // 1. 後台菜色管理：分類篩選下拉選單
     if (act === 'adm-cat-f') {
