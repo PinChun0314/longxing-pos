@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>龍星餐廳・雙介面點餐與訂位系統 (v17 區網熱備援與手機優化)</title>
+<title>龍星餐廳・雙介面點餐與訂位系統 (v18 列印依分類排序)</title>
 <style>
   /* ==================== 基礎重設與變數 ==================== */
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -723,18 +723,18 @@
   .toast.warn { background: #f59e0b; color: #0f172a; border-left-color: #b45309; }
   .toast.info { background: #2563eb; color: #fff; border-left-color: #93c5fd; }
 
-  /* ==================== 110mm 真實列印 @media print ==================== */
-  @page { size: 110mm auto; margin: 0mm; }
+  /* ==================== 出單列印 @media print（預設一般 A4 印表機置中；可一鍵切 110mm 出單機） ==================== */
+  @page { size: A4 portrait; margin: 8mm; }
   @media print {
     body * { visibility: hidden !important; }
     #print-sheets-container, #print-sheets-container * { visibility: visible !important; }
     #print-sheets-container {
-      position: fixed !important; left: 0 !important; top: 0 !important;
-      width: 110mm !important; padding: 0 !important; margin: 0 !important;
+      position: absolute !important; left: 0 !important; right: 0 !important; top: 0 !important;
+      width: 100% !important; padding: 0 !important; margin: 0 !important;
       background: #fff !important; display: block !important;
     }
     .receipt-108 {
-      width: 110mm !important; box-shadow: none !important; margin: 0 !important;
+      width: 110mm !important; box-shadow: none !important; margin: 0 auto !important;
       page-break-after: always; break-after: page;
     }
     .receipt-108:last-child { page-break-after: auto; break-after: auto; }
@@ -880,10 +880,11 @@
       visibility: visible !important;
     }
     body.printing-cold-slips #print-sheets-container {
-      position: fixed !important;
+      position: absolute !important;
       left: 0 !important;
+      right: 0 !important;
       top: 0 !important;
-      width: 110mm !important;
+      width: 100% !important;
       padding: 0 !important;
       margin: 0 !important;
       background: #fff !important;
@@ -893,7 +894,7 @@
       width: 110mm !important;
       max-height: 350mm !important;
       box-shadow: none !important;
-      margin: 0 !important;
+      margin: 0 auto !important;
       page-break-after: always;
       break-after: page;
     }
@@ -958,7 +959,7 @@
       </g>
     </svg>
     <span>龍星餐廳</span>
-    <span class="brand-badge">v17 區網熱備援</span>
+    <span class="brand-badge">v18 列印依分類排序</span>
   </div>
   <div class="top-actions">
     <div class="seg-group" id="view-switch">
@@ -1292,9 +1293,10 @@
 
     // 列印狀態
     printMode: 'merged', // merged | hot | cold | counter
-    printSort: 'name',   // name | order
+    printSort: 'category', // category | order | name
     printShowTotalQty: false,
     printSize: 'md',     // sm (標準) | md (加大預設) | lg (特大)
+    printPaper: 'a4_center', // a4_center (一般印表機置中預設) | thermal_110 (110mm出單機)
 
     // 後台狀態（僅 5 大分頁，無統計報表）
     adminTab: 'dishes', // dishes | sets | cats | import | backup
@@ -3901,9 +3903,69 @@
     return /^(大|中|小)份?$/.test(p) ? p : '';
   }
 
+  function buildCategorySortHelper() {
+    const catIndexMap = new Map();
+    (state.categories || []).forEach((c, idx) => catIndexMap.set(c.id, idx));
+
+    const menuIndexById = new Map();
+    const menuByName = new Map();
+    (state.menu || []).forEach((m, idx) => {
+      if (!m || m.mode === 'set') return;
+      menuIndexById.set(m.id, { catId: m.catId, dishIdx: idx });
+      const prev = menuByName.get(m.name);
+      if (!prev || (prev.catId === 'cat_platter' && m.catId !== 'cat_platter')) {
+        menuByName.set(m.name, { catId: m.catId, dishIdx: idx });
+      }
+    });
+
+    const platePrefixes = [...(state.platterPlates || []), '單拼盤', '大拼盤', '拼盤'];
+
+    return (item) => {
+      const rawName = String(item.name || '').trim();
+      const baseName = rawName.replace(/[（(][^）)]*[）)]\s*$/, '').trim();
+      let catId = item.catId || '';
+      let dishIdx = 99999;
+
+      if (item.menuId === 'platter_combo') {
+        catId = 'cat_platter';
+        dishIdx = -2;
+      } else if (item.menuId === 'double_platter_combo') {
+        catId = 'cat_double_platter';
+        dishIdx = -1;
+      } else if (item.menuId && menuIndexById.has(item.menuId)) {
+        const hit = menuIndexById.get(item.menuId);
+        catId = hit.catId;
+        dishIdx = hit.dishIdx;
+      } else if (!catId) {
+        if (/^雙拼[（(]?/.test(rawName)) {
+          catId = 'cat_double_platter';
+          dishIdx = -1;
+        } else if (platePrefixes.some(p => p && (rawName === p || rawName.startsWith(p + '(') || rawName.startsWith(p + '（')))) {
+          catId = 'cat_platter';
+          dishIdx = -2;
+        } else if (menuByName.has(rawName)) {
+          const hit = menuByName.get(rawName);
+          catId = hit.catId;
+          dishIdx = hit.dishIdx;
+        } else if (baseName && menuByName.has(baseName)) {
+          const hit = menuByName.get(baseName);
+          catId = hit.catId;
+          dishIdx = hit.dishIdx;
+        }
+      } else if (menuByName.has(rawName)) {
+        dishIdx = menuByName.get(rawName).dishIdx;
+      }
+
+      const catIdx = catId && catIndexMap.has(catId) ? catIndexMap.get(catId) : 9999;
+      return { catIdx, dishIdx };
+    };
+  }
+
   function flattenPrintRows(o) {
     const tCount = Math.max(1, Number(o.tablesCount || 1));
+    const getRank = buildCategorySortHelper();
     const list = [];
+    let origIdx = 0;
     (o.items || []).forEach(it => {
       const iMode = it.qtyMode === 'total' ? 'total' : 'per_table';
       if (it.mode === 'set') {
@@ -3911,27 +3973,33 @@
         (it.subItems || []).forEach(s => {
           const effMode = (iMode === 'total' || s.subQtyMode === 'total') ? 'total' : 'per_table';
           const baseQty = Number(s.qty || 1) * setQty;
+          const rank = getRank({ name: s.name, menuId: s.menuId, catId: s.catId });
           list.push({
             name: s.name, note: s.note || '', portion: s.portion ?? '',
             qty: baseQty, qtyMode: effMode,
             effQty: calcEffectiveQty(baseQty, effMode, tCount),
             station: s.station === 'cold' ? 'cold' : 'hot',
-            amount: null, isSetSub: true
+            amount: null, isSetSub: true,
+            _catIdx: rank.catIdx, _dishIdx: rank.dishIdx, _origIdx: origIdx++
           });
         });
       } else {
         const baseQty = Number(it.qty || 1);
         const effQty = calcEffectiveQty(baseQty, iMode, tCount);
+        const rank = getRank({ name: it.name, menuId: it.menuId, catId: it.catId });
         list.push({
           name: it.name, note: it.note || '', portion: it.portion ?? '',
           qty: baseQty, qtyMode: iMode, effQty,
           station: it.station === 'cold' ? 'cold' : 'hot',
           amount: it.mode === 'market' && !Number(it.price) ? null : Number(it.price || 0) * effQty,
-          isSetSub: false
+          isSetSub: false,
+          _catIdx: rank.catIdx, _dishIdx: rank.dishIdx, _origIdx: origIdx++
         });
       }
     });
-    if (state.printSort === 'name') {
+    if (state.printSort === 'category') {
+      list.sort((a, b) => (a._catIdx - b._catIdx) || (a._dishIdx - b._dishIdx) || (a._origIdx - b._origIdx));
+    } else if (state.printSort === 'name') {
       list.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant-TW'));
     }
     return list;
@@ -4046,6 +4114,13 @@
         <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
           <button class="btn btn-xs ${o.period==='中午'?'btn-navy':''}" data-action="p-period" data-p="中午">中午</button>
           <button class="btn btn-xs ${o.period!=='中午'?'btn-navy':''}" data-action="p-period" data-p="下午">下午</button>
+          <span style="color:#cbd5e1;">|</span>
+          <button class="btn btn-xs ${state.printSort==='category'?'btn-blue':''}" data-action="p-sort" data-s="category">🗂️ 依分類</button>
+          <button class="btn btn-xs ${state.printSort==='order'?'btn-blue':''}" data-action="p-sort" data-s="order">📋 依點菜</button>
+          <button class="btn btn-xs ${state.printSort==='name'?'btn-blue':''}" data-action="p-sort" data-s="name">🔤 依筆畫</button>
+          <span style="color:#cbd5e1;">|</span>
+          <button class="btn btn-xs ${state.printPaper==='a4_center'?'btn-green':''}" data-action="p-paper" data-paper="a4_center">🖨️ 一般印表機(置中)</button>
+          <button class="btn btn-xs ${state.printPaper==='thermal_110'?'btn-green':''}" data-action="p-paper" data-paper="thermal_110">🧾 110mm出單機</button>
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
           <input class="fc" style="padding:5px 8px; font-size:12.5px;" placeholder="即時修改全單備注..." value="${escHtml(o.orderNote || '')}" data-action="p-note-chg" />
@@ -4061,7 +4136,7 @@
         <button class="btn" data-action="close-modal">關閉</button>
         <div style="display:flex; gap:6px; flex-wrap:wrap;">
           <button class="btn btn-blue" data-action="open-pos" data-id="${o.id}">✏️ 編輯菜單</button>
-          <button class="btn btn-green" data-action="do-print">🖨️ 立即列印 (110mm)</button>
+          <button class="btn btn-green" data-action="do-print">🖨️ 立即列印 (${state.printPaper==='thermal_110'?'110mm':'A4 置中'})</button>
         </div>
       </div>
     `, '560px', 'is-print');
@@ -4751,6 +4826,7 @@
       document.body.classList.add('printing-stats');
       const cleanup = () => {
         document.body.classList.remove('printing-stats');
+        styleEl.textContent = '';
         window.removeEventListener('afterprint', cleanup);
       };
       window.addEventListener('afterprint', cleanup);
@@ -4762,16 +4838,19 @@
       return;
     }
     if (act === 'do-cold-print') {
-      let styleEl = document.getElementById('cold-slip-page-style');
+      let styleEl = document.getElementById('dynamic-print-page-style');
       if (!styleEl) {
         styleEl = document.createElement('style');
-        styleEl.id = 'cold-slip-page-style';
+        styleEl.id = 'dynamic-print-page-style';
         document.head.appendChild(styleEl);
       }
-      styleEl.textContent = `@media print { @page { size: 110mm 350mm; margin: 0mm; } }`;
+      styleEl.textContent = state.printPaper === 'thermal_110'
+        ? `@media print { @page { size: 110mm 350mm; margin: 0mm; } }`
+        : `@media print { @page { size: A4 portrait; margin: 8mm; } }`;
       document.body.classList.add('printing-cold-slips');
       const cleanup = () => {
         document.body.classList.remove('printing-cold-slips');
+        styleEl.textContent = '';
         window.removeEventListener('afterprint', cleanup);
       };
       window.addEventListener('afterprint', cleanup);
@@ -5113,6 +5192,7 @@
       state.tempItems.push({
         uid: uid('oi'),
         menuId: isDouble ? 'double_platter_combo' : 'platter_combo',
+        catId: isDouble ? 'cat_double_platter' : 'cat_platter',
         name: finalName,
         mode: price > 0 ? 'fixed' : 'market',
         price,
@@ -5166,7 +5246,7 @@
         const addQty = m.mode === 'variants' ? 1 : defQty;
         const ex = state.tempItems.find(x => x.mode !== 'set' && x.menuId === m.id && x.portion === portion && x.qtyMode === defQMode && !x.note);
         if (ex) ex.qty += addQty;
-        else state.tempItems.push({ uid: uid('oi'), menuId: m.id, name: m.name, mode: m.mode, price, qty: addQty, qtyMode: defQMode, portion, station: m.station, note: '' });
+        else state.tempItems.push({ uid: uid('oi'), menuId: m.id, catId: m.catId, name: m.name, mode: m.mode, price, qty: addQty, qtyMode: defQMode, portion, station: m.station, note: '' });
         renderPosModal(true);
       }
       return;
@@ -5222,7 +5302,7 @@
       const qty = Math.max(1, Number(state.numpadCtx.qty || 1));
       const portion = state.numpadCtx.portion || m.unit || '份';
       const note = [state.numpadCtx.flavor, state.numpadCtx.note].filter(Boolean).join(' ');
-      state.tempItems.push({ uid: uid('oi'), menuId: m.id, name: m.name, mode: price ? 'fixed' : 'market', price, qty, qtyMode: state.numpadCtx.qtyMode, portion, station: m.station, note });
+      state.tempItems.push({ uid: uid('oi'), menuId: m.id, catId: m.catId, name: m.name, mode: price ? 'fixed' : 'market', price, qty, qtyMode: state.numpadCtx.qtyMode, portion, station: m.station, note });
       closeSubModal(); renderPosModal(true); return;
     }
 
@@ -5435,6 +5515,12 @@
     if (act === 'open-print') { state.modalOrderId = el.dataset.id; state.printMode = 'merged'; renderPrintModal(); return; }
     if (act === 'p-mode') { state.printMode = el.dataset.m; renderPrintModal(); return; }
     if (act === 'p-sort') { state.printSort = el.dataset.s; renderPrintModal(); return; }
+    if (act === 'p-paper') {
+      state.printPaper = el.dataset.paper === 'thermal_110' ? 'thermal_110' : 'a4_center';
+      try { localStorage.setItem('longxing_print_paper_v18', state.printPaper); } catch (e) {}
+      renderPrintModal();
+      return;
+    }
     if (act === 'p-size') {
       state.printSize = el.dataset.sz;
       try { localStorage.setItem(KEY_PRINT_SIZE, state.printSize); } catch (err) {}
@@ -5452,7 +5538,21 @@
         DataSyncEngine.saveOrders();
         renderApp();
       }
-      window.print();
+      let styleEl = document.getElementById('dynamic-print-page-style');
+      if (!styleEl) {
+        styleEl = document.createElement('style');
+        styleEl.id = 'dynamic-print-page-style';
+        document.head.appendChild(styleEl);
+      }
+      styleEl.textContent = state.printPaper === 'thermal_110'
+        ? `@media print { @page { size: 110mm auto; margin: 0mm; } }`
+        : `@media print { @page { size: A4 portrait; margin: 8mm; } }`;
+      const cleanup = () => {
+        styleEl.textContent = '';
+        window.removeEventListener('afterprint', cleanup);
+      };
+      window.addEventListener('afterprint', cleanup);
+      setTimeout(() => window.print(), 40);
       return;
     }
 
@@ -6066,10 +6166,12 @@
       if (session === 'all') return true;
       return getSession(o.time) === session;
     });
+    const getRank = buildCategorySortHelper();
     const entries = [];
     orders.forEach(o => {
       const tCount = Math.max(1, Number(o.tablesCount || 1));
       const coldItems = [];
+      let origIdx = 0;
       (o.items || []).forEach(it => {
         const iMode = it.qtyMode === 'total' ? 'total' : 'per_table';
         if (it.mode === 'set') {
@@ -6078,29 +6180,34 @@
             if (s.station !== 'cold') return;
             const effMode = (iMode === 'total' || s.subQtyMode === 'total') ? 'total' : 'per_table';
             const baseQty = Math.max(1, Number(s.qty || 1)) * setQty;
+            const rank = getRank({ name: s.name, menuId: s.menuId, catId: s.catId });
             coldItems.push({
               name: String(s.name || '').trim(),
               portion: s.portion || '',
               qty: baseQty,
               effQty: calcEffectiveQty(baseQty, effMode, tCount),
               qtyMode: effMode,
-              note: s.note || ''
+              note: s.note || '',
+              _catIdx: rank.catIdx, _dishIdx: rank.dishIdx, _origIdx: origIdx++
             });
           });
         } else {
           if (it.station !== 'cold') return;
           const baseQty = Math.max(1, Number(it.qty || 1));
+          const rank = getRank({ name: it.name, menuId: it.menuId, catId: it.catId });
           coldItems.push({
             name: String(it.name || '').trim(),
             portion: it.portion || '',
             qty: baseQty,
             effQty: calcEffectiveQty(baseQty, iMode, tCount),
             qtyMode: iMode,
-            note: it.note || ''
+            note: it.note || '',
+            _catIdx: rank.catIdx, _dishIdx: rank.dishIdx, _origIdx: origIdx++
           });
         }
       });
       if (coldItems.length === 0) return;
+      coldItems.sort((a, b) => (a._catIdx - b._catIdx) || (a._dishIdx - b._dishIdx) || (a._origIdx - b._origIdx));
 
       const sum = calcOrderTotals(o);
       const locText = o.isTakeout ? '【外帶】' : (Array.isArray(o.tables) && o.tables.length ? o.tables.join(',') : '未排桌');
@@ -6322,6 +6429,8 @@
       if ([1, 1.16, 1.32].includes(savedMFont)) state.mobileFontScale = savedMFont;
       const savedPrintSize = localStorage.getItem(KEY_PRINT_SIZE);
       if (['sm', 'md', 'lg'].includes(savedPrintSize)) state.printSize = savedPrintSize;
+      const savedPrintPaper = localStorage.getItem('longxing_print_paper_v18');
+      if (['a4_center', 'thermal_110'].includes(savedPrintPaper)) state.printPaper = savedPrintPaper;
     } catch (e) {}
 
     DataSyncEngine.init();
