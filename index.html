@@ -2007,16 +2007,19 @@
               });
             }
           }
-          if (!list.length && rOld && rOld.ok) {
+          if (rOld && rOld.ok) {
             const old = await rOld.json();
             if (old && old.onlineAt) {
-              list.push({
-                agentId: old.agentId || 'counter',
-                agentName: old.agentName || '櫃檯印表機',
-                printerName: old.printerName || '預設印表機',
-                onlineAt: old.onlineAt,
-                via: 'firebase'
-              });
+              const oldId = old.agentId || 'counter';
+              if (!list.some(a => a.agentId === oldId)) {
+                list.push({
+                  agentId: oldId,
+                  agentName: old.agentName || '櫃檯印表機',
+                  printerName: old.printerName || '預設印表機',
+                  onlineAt: old.onlineAt,
+                  via: 'firebase'
+                });
+              }
             }
           }
         }
@@ -2031,8 +2034,9 @@
         if (!state.selectedPrinterAgent || state.selectedPrinterAgent === '__all__' || !list.some(a => a.agentId === state.selectedPrinterAgent)) {
           state.selectedPrinterAgent = onlineIds[0] || list[0]?.agentId || '';
         }
-        const badge = document.getElementById('remote-printer-badge');
-        if (badge) badge.innerHTML = this.getPrinterAgentBadgeHtml();
+        document.querySelectorAll('.remote-printer-badge').forEach(badge => {
+          badge.innerHTML = this.getPrinterAgentBadgeHtml();
+        });
       } catch (e) {}
     },
 
@@ -4912,7 +4916,7 @@
           <input class="fc" style="padding:5px 8px; font-size:12.5px;" placeholder="即時修改全單備注..." value="${escHtml(o.orderNote || '')}" data-action="p-note-chg" />
           <input class="fc" style="padding:5px 8px; font-size:12.5px;" placeholder="即時填寫底部額外備注..." value="${escHtml(o.extraNote || '')}" data-action="p-extra-chg" />
         </div>
-        <div id="remote-printer-badge" style="font-size:12px;">${DataSyncEngine.getPrinterAgentBadgeHtml()}</div>
+        <div class="remote-printer-badge" style="font-size:12px;">${DataSyncEngine.getPrinterAgentBadgeHtml()}</div>
       </div>
       <div class="print-preview-wrap">
         <div id="print-sheets-container" style="display:flex; flex-direction:column; align-items:center; gap:16px;">
@@ -6332,8 +6336,11 @@
     if (act === 'p-agent-sel') {
       state.selectedPrinterAgent = el.dataset.agent || '';
       try { localStorage.setItem('longxing_sel_printer_v21', state.selectedPrinterAgent); } catch (e) {}
-      const badge = document.getElementById('remote-printer-badge');
-      if (badge) badge.innerHTML = DataSyncEngine.getPrinterAgentBadgeHtml();
+      document.querySelectorAll('.remote-printer-badge').forEach(badge => {
+        badge.innerHTML = DataSyncEngine.getPrinterAgentBadgeHtml();
+      });
+      const hit = (state.printerAgents || []).find(a => a.agentId === state.selectedPrinterAgent);
+      showToast(`已切換目標印表機：${hit?.agentName || state.selectedPrinterAgent}`, 'info');
       return;
     }
     if (act === 'p-size') {
@@ -6348,7 +6355,7 @@
     }
     if (act === 'do-remote-print') {
       const o = state.orders.find(x => x.id === state.modalOrderId);
-      const container = document.getElementById('print-sheets-container');
+      const container = document.querySelector('#modal-box #print-sheets-container') || document.getElementById('print-sheets-container');
       if (!container) return;
       const widthMm = state.printPaper === 'thermal_110' ? 110 : 92;
       const title = o ? `${o.name} (${o.date} ${o.time})` : '龍星出單';
@@ -6362,7 +6369,7 @@
       return;
     }
     if (act === 'do-remote-cold-print') {
-      const container = document.getElementById('print-sheets-container');
+      const container = document.querySelector('#submodal-box #print-sheets-container') || document.getElementById('print-sheets-container');
       if (!container) return;
       const widthMm = state.printPaper === 'thermal_110' ? 110 : 92;
       DataSyncEngine.sendRemotePrint(container.innerHTML, `涼菜出單 (${state.filterDate})`, widthMm);
@@ -7200,7 +7207,7 @@
         <button class="modal-close" data-action="close-sub">✕</button>
       </div>
       <div class="no-print" style="flex:0 0 auto; padding:6px 12px; background:#f8fafc; border-bottom:1px solid #cbd5e1;">
-        <div id="remote-printer-badge" style="font-size:12px;">${DataSyncEngine.getPrinterAgentBadgeHtml()}</div>
+        <div class="remote-printer-badge" style="font-size:12px;">${DataSyncEngine.getPrinterAgentBadgeHtml()}</div>
       </div>
       <div class="print-preview-wrap" style="flex:1 1 0%; min-height:0; overflow-y:auto;">
         <div id="print-sheets-container" style="display:flex; flex-direction:column; align-items:center; gap:16px;">
