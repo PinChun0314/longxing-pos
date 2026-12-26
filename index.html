@@ -1419,7 +1419,7 @@
         dishCount += 1;
         if (it.mode === 'market' && !Number(it.price)) hasMarket = true;
         else {
-          const amt = Number(it.price || 0) * Number(it.qty || 1);
+          const amt = it.isWeightTotal ? Number(it.price || 0) : Number(it.price || 0) * Number(it.qty || 1);
           if (qMode === 'total') totalOnlySubtotal += amt;
           else perTableSubtotal += amt;
         }
@@ -1503,6 +1503,8 @@
     printShowTotalQty: false,
     printSize: 'lg',     // sm (標準 1.18) | md (加大 1.34) | lg (特大預設 1.42)
     printPaper: 'a4_center', // a4_center (一般印表機置中預設) | thermal_110 (110mm出單機)
+    printHidePortion: false,
+    printCopiesCtx: null,
 
     // 後台狀態（僅 5 大分頁，無統計報表）
     adminTab: 'dishes', // dishes | sets | cats | import | backup
@@ -1611,6 +1613,9 @@
       } else if (base.mode === 'market') {
         base.flavors = Array.isArray(base.flavors) ? base.flavors : [];
         base.sizes = Array.isArray(base.sizes) ? base.sizes : [];
+        base.weighable = !!base.weighable;
+        base.weightUnit = (base.weightUnit === '斤' || base.weightUnit === '公斤') ? base.weightUnit : '兩';
+        base.weightPrice = Math.max(0, Number(base.weightPrice || 0));
       }
       return base;
     });
@@ -2007,6 +2012,7 @@
               agentId: st.agentId || 'counter',
               agentName: st.agentName || '櫃檯印表機',
               printerName: st.printerName || '預設印表機',
+              supportsCopies: !!st.supportsCopies,
               onlineAt: Date.now(),
               via: 'lan'
             });
@@ -2091,9 +2097,10 @@
       `;
     },
 
-    async _sendSingleFbPrintJob(html, title, widthMm, targetAgent) {
+    async _sendSingleFbPrintJob(html, title, widthMm, targetAgent, copies = 1) {
       const jobId = uid('pj');
       const jobUrl = this.getFbPathUrl(`printQueue/${encodeURIComponent(jobId)}`);
+      const safeCopies = Math.max(1, Math.min(20, Math.round(Number(copies) || 1)));
       const putRes = await fetch(jobUrl, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -2102,6 +2109,7 @@
           title,
           html,
           widthMm,
+          copies: safeCopies,
           targetAgentId: targetAgent?.agentId || '',
           targetAgentName: targetAgent?.agentName || '',
           status: 'pending',
@@ -2110,14 +2118,15 @@
       });
       if (!putRes.ok) throw new Error(`Firebase 佇列寫入失敗 (HTTP ${putRes.status})`);
 
-      for (let i = 0; i < 20; i++) {
+      const maxLoops = 20 + safeCopies * 5;
+      for (let i = 0; i < maxLoops; i++) {
         await new Promise(r => setTimeout(r, 1200));
         const pr = await fetch(jobUrl, { cache: 'no-store' }).catch(() => null);
         if (!pr || !pr.ok) continue;
         const st = await pr.json().catch(() => null);
         if (!st) continue;
         if (st.status === 'done') {
-          return { ok: true, label: `${st.agentName || targetAgent?.agentName || '印表機'}(${st.printer || '預設'})` };
+          return { ok: true, label: `${st.agentName || targetAgent?.agentName || '印表機'}` };
         }
         if (st.status === 'error') {
           throw new Error(`${st.agentName || targetAgent?.agentName || ''}：${st.error || '列印失敗'}`);
@@ -2126,27 +2135,49 @@
       throw new Error(`${targetAgent?.agentName || '印表機'}逾時未回應，請確認該電腦有開著「啟動區網伺服器.bat」`);
     },
 
-    async sendRemotePrint(html, title = '龍星出單', widthMm = 92) {
+    async sendRemotePrint(html, title = '龍星出單', widthMm = 92, copies = 3) {
       if (state.remotePrinting) { showToast('正在送印中，請稍候...', 'info'); return false; }
       if (state.syncCfg.mode === 'local' && !state.isHostedOnLan) {
         showToast('請先連上方案 A（Firebase）或方案 B（區網主機）才能遠端送印', 'warn');
         return false;
       }
+      const safeCopies = Math.max(1, Math.min(20, Math.round(Number(copies) || 3)));
       state.remotePrinting = true;
       try {
         const targetId = state.selectedPrinterAgent || '';
+        const targetObj = (state.printerAgents || []).find(a => a.agentId === targetId);
+        const targetName = targetObj?.agentName || targetId || '目標印表機';
+
         if (state.isHostedOnLan || state.syncCfg.mode === 'lan') {
-          showToast('📡 正在透過區網送至目標印表機...', 'info');
           const base = this.getLanApiBase();
-          const res = await fetch(`${base}/api/print-job`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: uid('lp'), html, title, widthMm, targetAgentId: targetId })
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
-          showToast(`✅ 已列印完成：${data.agentName ? `${data.agentName}(${data.printer || '預設'})` : (data.printer || '印表機')}`);
-          return true;
+          const nativeSupport = !!state.lanStatus?.supportsCopies && (!targetId || targetId === state.lanStatus?.agentId);
+          if (nativeSupport || safeCopies === 1) {
+            showToast(`📡 正在透過區網送至 ${targetName}（共 ${safeCopies} 張）...`, 'info');
+            const res = await fetch(`${base}/api/print-job`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: uid('lp'), html, title, widthMm, copies: safeCopies, targetAgentId: targetId })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+            showToast(`✅ 已列印完成：${data.agentName || targetName}（共 ${safeCopies} 張）`);
+            return true;
+          } else {
+            let lastName = targetName;
+            for (let c = 1; c <= safeCopies; c++) {
+              showToast(`📡 正在透過區網送至 ${targetName}（第 ${c}/${safeCopies} 張）...`, 'info');
+              const res = await fetch(`${base}/api/print-job`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: uid('lp'), html, title: `${title} [${c}/${safeCopies}]`, widthMm, copies: 1, targetAgentId: targetId })
+              });
+              const data = await res.json().catch(() => ({}));
+              if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+              if (data.agentName) lastName = data.agentName;
+            }
+            showToast(`✅ 已列印完成：${lastName}（共 ${safeCopies} 張）`);
+            return true;
+          }
         }
 
         if (state.syncCfg.mode === 'firebase' && state.syncCfg.fbUrl) {
@@ -2161,12 +2192,24 @@
             targets = [online[0] || state.printerAgents[0] || { agentId: 'counter', agentName: '櫃檯印表機' }];
           }
           if (!targets.length) throw new Error('尚未偵測到任何線上印表機');
-          showToast(`📡 已送出至 ${targets.map(t => t.agentName || t.agentId).join('、')}，等待印出...`, 'info');
-          const settled = await Promise.allSettled(targets.map(t => this._sendSingleFbPrintJob(html, title, widthMm, t)));
+          const runTarget = async (t) => {
+            if (t.supportsCopies || safeCopies === 1) {
+              return this._sendSingleFbPrintJob(html, title, widthMm, t, safeCopies);
+            }
+            // 相容尚未更新 server.js 的舊主機：逐張送印以確保印足指定張數
+            let res = null;
+            for (let c = 1; c <= safeCopies; c++) {
+              showToast(`📡 正在送至 ${t.agentName || t.agentId}（第 ${c}/${safeCopies} 張）...`, 'info');
+              res = await this._sendSingleFbPrintJob(html, `${title} [${c}/${safeCopies}]`, widthMm, t, 1);
+            }
+            return res;
+          };
+          showToast(`📡 已送出至 ${targets.map(t => t.agentName || t.agentId).join('、')}（共 ${safeCopies} 張），等待印出...`, 'info');
+          const settled = await Promise.allSettled(targets.map(t => runTarget(t)));
           const okList = settled.filter(s => s.status === 'fulfilled').map(s => s.value.label);
           const errList = settled.filter(s => s.status === 'rejected').map(s => s.reason?.message || String(s.reason));
           if (okList.length && !errList.length) {
-            showToast(`✅ 列印完成：${okList.join('、')}`);
+            showToast(`✅ 列印完成：${okList.join('、')}（共 ${safeCopies} 張）`);
             return true;
           }
           if (okList.length && errList.length) {
@@ -4301,7 +4344,10 @@
           </div>
         `;
       }
-      const priceLbl = m.mode === 'range' ? `${m.min}~${m.max}` : m.mode === 'market' ? '時價(點選)' : `${money(m.price)}/${m.unit||'份'}`;
+      const marketLbl = m.weighable
+        ? (Number(m.weightPrice || 0) > 0 ? `⚖️${money(m.weightPrice)}/${m.weightUnit || '兩'}` : `⚖️秤重(${m.weightUnit || '兩'})`)
+        : '時價(點選)';
+      const priceLbl = m.mode === 'range' ? `${m.min}~${m.max}` : m.mode === 'market' ? marketLbl : `${money(m.price)}/${m.unit||'份'}`;
       return `
         <div class="dish-card clickable" data-action="pos-add" data-mid="${m.id}">
           <div>
@@ -4378,7 +4424,12 @@
               </div>
             `;
           }
-          const subAmt = Number(it.price || 0) * Number(it.qty || 1);
+          const subAmt = it.isWeightTotal ? Number(it.price || 0) : Number(it.price || 0) * Number(it.qty || 1);
+          const srcDish = state.menu.find(x => x.id === it.menuId);
+          const canWeigh = !!(it.weighInfo || it.mode === 'market' || srcDish?.mode === 'market');
+          const weighTag = it.weighInfo?.label
+            ? `<span class="tag-pill" style="background:#fef3c7; color:#92400e;">⚖️ ${escHtml(it.weighInfo.label)}</span>`
+            : (it.mode === 'market' && !it.price ? `<span class="tag-pill" style="background:#fee2e2; color:#b91c1c;">待秤/時價</span>` : '');
           return `
             <div class="cart-item">
               <div class="cart-item-row" style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
@@ -4387,7 +4438,8 @@
                   <div class="cart-item-meta" style="display:flex; gap:4px; align-items:center; flex-wrap:wrap; margin-top:3px;">
                     ${stBadge(it.station, `style="cursor:pointer;" data-action="pos-toggle-st" data-uid="${it.uid}"`)}
                     ${modeBtn}
-                    <span class="cart-meta" style="color:#475569; font-weight:700;">${it.mode==='market'&&!it.price?'時價':money(it.price)}</span>
+                    ${weighTag}
+                    <span class="cart-meta" style="color:#475569; font-weight:700;">${it.mode==='market'&&!it.price?'時價':(it.isWeightTotal?`秤重 ${money(it.price)}`:money(it.price))}</span>
                   </div>
                   ${it.note ? `<div class="cart-note">※ ${escHtml(it.note)}</div>` : ''}
                 </div>
@@ -4399,6 +4451,7 @@
                   </div>
                   <strong style="min-width:60px; text-align:right;">${it.mode==='market'&&!it.price?'時價':money(subAmt)}</strong>
                   <div style="display:inline-flex; align-items:center; gap:3px;">
+                    ${canWeigh ? `<button class="btn btn-xs btn-amber" data-action="open-weigh-edit" data-uid="${it.uid}" title="秤重計價 / 補價">⚖️</button>` : ''}
                     <button class="btn btn-xs" data-action="open-edit-single" data-uid="${it.uid}">✏️</button>
                     <button class="btn btn-xs btn-outline-red" data-action="pos-del" data-uid="${it.uid}">✕</button>
                   </div>
@@ -4713,61 +4766,179 @@
   }
 
   // =========================================================================
-  // 9. 時價 / 區間價 觸控數字鍵盤
+  // 9. 時價 / 區間價 / 秤重（兩・斤・公斤）觸控數字鍵盤
   // =========================================================================
+  function calcWeighState(ctx) {
+    const unit = (ctx.weightUnit === '斤' || ctx.weightUnit === '公斤') ? ctx.weightUnit : '兩';
+    const unitPrice = Math.max(0, Number(ctx.wPrice || 0));
+    const cleanNumStr = (s) => String(s || '').trim().replace(/\.$/, '');
+    let totalWeight = 0;
+    let weightLabel = '';
+    let formulaWeight = '';
+
+    if (unit === '斤') {
+      const jinStr = cleanNumStr(ctx.wJin);
+      const liangStr = cleanNumStr(ctx.wLiang);
+      const jin = parseFloat(jinStr) || 0;
+      const liang = parseFloat(liangStr) || 0;
+      totalWeight = jin + liang / 16;
+      if (jin > 0 && liang > 0) {
+        weightLabel = `${jinStr}斤${liangStr}兩`;
+        formulaWeight = `${weightLabel} (${Number(totalWeight.toFixed(3))}斤)`;
+      } else if (jin > 0) {
+        weightLabel = `${jinStr}斤`;
+        formulaWeight = weightLabel;
+      } else if (liang > 0) {
+        weightLabel = `${liangStr}兩`;
+        formulaWeight = `${weightLabel} (${Number(totalWeight.toFixed(3))}斤)`;
+      }
+    } else {
+      const valStr = cleanNumStr(ctx.wVal);
+      totalWeight = parseFloat(valStr) || 0;
+      if (totalWeight > 0) {
+        weightLabel = `${valStr}${unit}`;
+        formulaWeight = weightLabel;
+      }
+    }
+
+    const rawTotal = (totalWeight > 0 && unitPrice > 0) ? Math.round(totalWeight * unitPrice) : 0;
+    const finalTotal = (ctx.roundDown10 && rawTotal >= 10) ? Math.floor(rawTotal / 10) * 10 : rawTotal;
+    return { unit, unitPrice, totalWeight, weightLabel, formulaWeight, rawTotal, finalTotal };
+  }
+
   function renderNumpadModal() {
     const ctx = state.numpadCtx;
-    const m = state.menu.find(x => x.id === ctx?.menuId);
-    if (!m) return;
+    if (!ctx) return;
+    const m = state.menu.find(x => x.id === ctx.menuId) || {
+      id: ctx.menuId || '', name: ctx.fallbackName || '時價品項', mode: 'market',
+      unit: ctx.fallbackUnit || '份', station: 'hot', flavors: [], presets: []
+    };
     const qty = Math.max(1, Number(ctx.qty || 1));
-    const uLbl = shortUnit(m.unit);
+    const uLbl = shortUnit(m.unit || ctx.fallbackUnit);
     const unitPrice = Number(ctx.val || 0);
     const porBadge = ctx.portion ? `・${escHtml(ctx.portion)}` : '';
-    openSubModal(`
-      <div class="modal-header">
-        <h3 class="modal-title">${escHtml(m.name)}${porBadge}（${m.mode==='range'?`${m.min}~${m.max}元`:'時價'}）</h3>
-        <button class="modal-close" data-action="close-sub">✕</button>
+    const isMarketMode = m.mode === 'market' || !!ctx.editUid;
+    const isWeigh = isMarketMode && ctx.inputMode === 'weigh';
+    const wCalc = isWeigh ? calcWeighState(ctx) : null;
+    const activeFocus = ctx.wFocus || (ctx.weightUnit === '斤' ? 'wJin' : 'wVal');
+
+    const modeTabsHtml = isMarketMode ? `
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+        <button type="button" class="btn btn-sm ${!isWeigh ? 'btn-navy' : ''}" data-action="np-imode" data-imode="direct">💰 直接填總價</button>
+        <button type="button" class="btn btn-sm ${isWeigh ? 'btn-amber' : ''}" data-action="np-imode" data-imode="weigh">⚖️ 秤重計價（兩/斤/公斤）</button>
       </div>
-      <div class="modal-body-scroll" style="display:flex; flex-direction:column; gap:10px;">
+    ` : '';
+
+    let displayAreaHtml = '';
+    if (isWeigh) {
+      const boxStyle = (f) => `cursor:pointer; padding:7px 9px; border-radius:8px; background:${activeFocus === f ? '#eff6ff' : '#fff'}; border:2px solid ${activeFocus === f ? '#2563eb' : '#cbd5e1'}; text-align:right;`;
+      const inputsGridHtml = wCalc.unit === '斤' ? `
+        <div style="display:grid; grid-template-columns:1fr 1fr 1.25fr; gap:6px;">
+          <div style="${boxStyle('wJin')}" data-action="np-wfocus" data-f="wJin">
+            <div style="font-size:11px; font-weight:800; color:#475569; text-align:left;">斤</div>
+            <div style="font-size:21px; font-weight:900; color:${ctx.wJin ? '#0f172a' : '#94a3b8'};">${ctx.wJin ? escHtml(ctx.wJin) : '0'} <span style="font-size:12px;">斤</span></div>
+          </div>
+          <div style="${boxStyle('wLiang')}" data-action="np-wfocus" data-f="wLiang">
+            <div style="font-size:11px; font-weight:800; color:#475569; text-align:left;">兩（1斤=16兩）</div>
+            <div style="font-size:21px; font-weight:900; color:${ctx.wLiang ? '#0f172a' : '#94a3b8'};">${ctx.wLiang ? escHtml(ctx.wLiang) : '0'} <span style="font-size:12px;">兩</span></div>
+          </div>
+          <div style="${boxStyle('wPrice')}" data-action="np-wfocus" data-f="wPrice">
+            <div style="font-size:11px; font-weight:800; color:#475569; text-align:left;">單價（元/斤）</div>
+            <div style="font-size:21px; font-weight:900; color:${ctx.wPrice ? '#b45309' : '#94a3b8'};">${ctx.wPrice ? `$${escHtml(ctx.wPrice)}` : '未填'}</div>
+          </div>
+        </div>
+      ` : `
+        <div style="display:grid; grid-template-columns:1fr 1.1fr; gap:6px;">
+          <div style="${boxStyle('wVal')}" data-action="np-wfocus" data-f="wVal">
+            <div style="font-size:11px; font-weight:800; color:#475569; text-align:left;">重量（${escHtml(wCalc.unit)}）</div>
+            <div style="font-size:22px; font-weight:900; color:${ctx.wVal ? '#0f172a' : '#94a3b8'};">${ctx.wVal ? escHtml(ctx.wVal) : '0'} <span style="font-size:13px;">${escHtml(wCalc.unit)}</span></div>
+          </div>
+          <div style="${boxStyle('wPrice')}" data-action="np-wfocus" data-f="wPrice">
+            <div style="font-size:11px; font-weight:800; color:#475569; text-align:left;">單價（元/${escHtml(wCalc.unit)}）</div>
+            <div style="font-size:22px; font-weight:900; color:${ctx.wPrice ? '#b45309' : '#94a3b8'};">${ctx.wPrice ? `$${escHtml(ctx.wPrice)}` : '未填'}</div>
+          </div>
+        </div>
+      `;
+
+      const summaryLine = wCalc.finalTotal > 0
+        ? `<div style="font-size:25px; font-weight:900; color:#15803d;">${money(wCalc.finalTotal)}</div>
+           <div style="font-size:12.5px; font-weight:800; color:#334155;">${escHtml(wCalc.formulaWeight)} × ${money(wCalc.unitPrice)}/${escHtml(wCalc.unit)}${wCalc.finalTotal !== wCalc.rawTotal ? `（原 ${money(wCalc.rawTotal)} 去零頭）` : ''}</div>`
+        : (wCalc.weightLabel
+            ? `<div style="font-size:20px; font-weight:900; color:#b45309;">重量：${escHtml(wCalc.weightLabel)}｜待填單價</div>`
+            : `<div style="font-size:20px; font-weight:900; color:#64748b;">時價（待秤／可先加入出單）</div>`);
+
+      displayAreaHtml = `
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;">
+          <div style="display:flex; gap:5px; flex:1;">
+            ${['兩', '斤', '公斤'].map(u => `<button type="button" class="btn btn-xs ${wCalc.unit === u ? 'btn-navy' : ''}" style="flex:1; padding:6px 4px;" data-action="np-wunit" data-u="${u}">${u === '斤' ? '斤（斤＋兩）' : u}</button>`).join('')}
+          </div>
+          <button type="button" class="btn btn-xs btn-outline-red" data-action="np-wclear" title="清空目前選取的欄位">清空此格</button>
+        </div>
+        ${inputsGridHtml}
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; background:#f8fafc; border:2px solid #0f172a; border-radius:8px;">
+          <div style="flex:1; min-width:0;">${summaryLine}</div>
+          <button type="button" class="btn btn-xs ${ctx.roundDown10 ? 'btn-amber' : ''}" style="white-space:nowrap;" data-action="np-round10" title="無條件捨去個位數零頭">${ctx.roundDown10 ? '✓ 去零頭' : '去零頭'}</button>
+        </div>
+      `;
+    } else {
+      displayAreaHtml = `
         <div style="text-align:right; padding:10px; background:#f8fafc; border:2px solid #0f172a; border-radius:8px;">
           <div style="font-size:26px; font-weight:900;">${ctx.val ? `${money(ctx.val)} / ${escHtml(uLbl)}` : '時價（未填）'}</div>
           ${unitPrice > 0 && qty > 1 ? `<div style="font-size:13px; font-weight:800; color:#15803d; margin-top:2px;">× ${qty}${escHtml(uLbl)} = ${money(unitPrice * qty)}</div>` : ''}
         </div>
-        <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:8px; padding:7px 9px;">
+      `;
+    }
+
+    const qtyPresets = isWeigh ? [1, 2, 3, 6] : [1, 6, 10, 12];
+    const numKeys = isWeigh
+      ? ['7','8','9','4','5','6','1','2','3','.','0','⌫']
+      : ['7','8','9','4','5','6','1','2','3','0','00','⌫'];
+    const confirmLabel = ctx.editUid
+      ? (isWeigh && wCalc.finalTotal > 0 ? `確認更新（${money(wCalc.finalTotal)}）` : '確認更新')
+      : (isWeigh
+          ? (wCalc.finalTotal > 0 ? `確認加入（${wCalc.weightLabel}・${money(wCalc.finalTotal)}）` : `先加入待秤（${qty}${escHtml(uLbl)}）`)
+          : `確認加入（${qty}${escHtml(uLbl)}）`);
+
+    openSubModal(`
+      <div class="modal-header">
+        <h3 class="modal-title">${ctx.editUid ? '⚖️ 秤重／改價：' : ''}${escHtml(m.name)}${porBadge}（${m.mode==='range'?`${m.min}~${m.max}元`:'時價'}）</h3>
+        <button class="modal-close" data-action="close-sub">✕</button>
+      </div>
+      <div class="modal-body-scroll" style="display:flex; flex-direction:column; gap:9px;">
+        ${modeTabsHtml}
+        ${displayAreaHtml}
+        <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:8px; padding:6px 9px;">
           <div style="display:flex; align-items:center; gap:5px;">
-            <strong style="font-size:13px;">數量：</strong>
+            <strong style="font-size:13px;">${isWeigh ? '隻／尾數：' : '數量：'}</strong>
             <button type="button" class="btn btn-xs" data-action="np-qty-adj" data-d="-1">−</button>
             <strong style="min-width:26px; text-align:center; font-size:15px; color:#1d4ed8;">${qty}</strong>
             <button type="button" class="btn btn-xs" data-action="np-qty-adj" data-d="1">＋</button>
             <span style="font-size:12.5px; font-weight:800; color:#475569;">${escHtml(uLbl)}</span>
           </div>
           <div style="display:flex; gap:4px; flex-wrap:wrap;">
-            <button type="button" class="btn btn-xs ${qty===1?'btn-blue':''}" data-action="np-qty-set" data-val="1">1${escHtml(uLbl)}</button>
-            <button type="button" class="btn btn-xs ${qty===6?'btn-blue':''}" data-action="np-qty-set" data-val="6">6${escHtml(uLbl)}</button>
-            <button type="button" class="btn btn-xs ${qty===10?'btn-blue':'btn-amber'}" data-action="np-qty-set" data-val="10">10${escHtml(uLbl)}</button>
-            <button type="button" class="btn btn-xs ${qty===12?'btn-blue':''}" data-action="np-qty-set" data-val="12">12${escHtml(uLbl)}</button>
+            ${qtyPresets.map(v => `<button type="button" class="btn btn-xs ${qty===v?'btn-blue':(v===10?'btn-amber':'')}" data-action="np-qty-set" data-val="${v}">${v}${escHtml(uLbl)}</button>`).join('')}
           </div>
         </div>
-        ${(m.presets||[]).length ? `
+        ${!isWeigh && (m.presets||[]).length ? `
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
             ${m.presets.map(p => `<button class="btn btn-amber" style="flex:1;" data-action="np-preset" data-val="${p}">$${p}</button>`).join('')}
           </div>
         ` : ''}
         ${(m.flavors||[]).length ? `
-          <div style="display:flex; gap:6px;">
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
             ${m.flavors.map(f => `<button class="btn ${ctx.flavor===f?'btn-navy':''}" style="flex:1;" data-action="np-flavor" data-f="${escHtml(f)}">${escHtml(f)}</button>`).join('')}
           </div>
         ` : ''}
         <div class="np-grid">
-          ${['7','8','9','4','5','6','1','2','3','0','00','⌫'].map(k => `<button class="np-btn" data-action="np-key" data-k="${k}">${k}</button>`).join('')}
+          ${numKeys.map(k => `<button class="np-btn" data-action="np-key" data-k="${k}">${k}</button>`).join('')}
         </div>
-        <input id="np-note" class="fc" placeholder="備注（例如：清蒸、1斤4兩...）" value="${escHtml(ctx.note)}" data-action="np-note-chg" />
+        <input id="np-note" class="fc" placeholder="備注（例如：清蒸、鹽烤、一魚兩吃...）" value="${escHtml(ctx.note)}" data-action="np-note-chg" />
       </div>
       <div class="modal-footer">
         <button class="btn" data-action="close-sub">取消</button>
-        <button class="btn btn-blue" data-action="np-confirm">確認加入（${qty}${escHtml(uLbl)}）</button>
+        <button class="btn btn-blue" data-action="np-confirm">${confirmLabel}</button>
       </div>
-    `, '430px');
+    `, '460px');
   }
 
   // =========================================================================
@@ -4862,11 +5033,16 @@
         const baseQty = Number(it.qty || 1);
         const effQty = calcEffectiveQty(baseQty, iMode, tCount);
         const rank = getRank({ name: it.name, menuId: it.menuId, catId: it.catId });
+        const rowAmt = it.mode === 'market' && !Number(it.price)
+          ? null
+          : (it.isWeightTotal
+              ? Number(it.price || 0) * (iMode === 'total' ? 1 : tCount)
+              : Number(it.price || 0) * effQty);
         list.push({
           name: it.name, note: it.note || '', portion: it.portion ?? '',
           qty: baseQty, qtyMode: iMode, effQty,
           station: it.station === 'cold' ? 'cold' : 'hot',
-          amount: it.mode === 'market' && !Number(it.price) ? null : Number(it.price || 0) * effQty,
+          amount: rowAmt,
           isSetSub: false,
           _catIdx: rank.catIdx, _dishIdx: rank.dishIdx, _origIdx: origIdx++
         });
@@ -4886,6 +5062,8 @@
     const locText = o.isTakeout ? '【外帶】' : (o.tables.length ? o.tables.join('、') : '未排桌');
 
     const paperCls = state.printPaper === 'a4_center' ? 'paper-a4-center' : 'paper-thermal-110';
+    const hidePortion = !!state.printHidePortion;
+    const colCount = 2 + (hidePortion ? 0 : 1) + (showAmount ? 1 : 0);
     return `
       <div class="receipt-108 print-size-${state.printSize} ${paperCls}">
         <div class="r108-head">
@@ -4913,14 +5091,14 @@
           <thead>
             <tr>
               <th style="text-align:left;">菜名</th>
-              <th class="col-tight">份量</th>
+              ${hidePortion ? '' : '<th class="col-tight">份量</th>'}
               <th class="col-tight">數量</th>
               ${showAmount ? `<th class="col-tight">金額</th>` : ''}
             </tr>
           </thead>
           <tbody>
             ${rows.length === 0
-              ? `<tr><td colspan="${showAmount?4:3}" style="text-align:center; padding:10px;">尚無菜色</td></tr>`
+              ? `<tr><td colspan="${colCount}" style="text-align:center; padding:10px;">尚無菜色</td></tr>`
               : rows.map((r, i) => {
                   const isTotMulti = tCount > 1 && r.qtyMode === 'total';
                   const qtyHtml = (tCount > 1 && r.qtyMode === 'per_table' && state.printShowTotalQty)
@@ -4932,7 +5110,7 @@
                         ${i+1}. ${escHtml(r.name)}${isTotMulti ? ' <span class="r108-total-tag">【總數】</span>' : ''}
                         ${r.note ? `<div class="r108-dish-note">(${escHtml(r.note)})</div>` : ''}
                       </td>
-                      <td class="col-tight">${escHtml(formatPrintPortion(r.portion))}</td>
+                      ${hidePortion ? '' : `<td class="col-tight">${escHtml(formatPrintPortion(r.portion))}</td>`}
                       <td class="col-tight">${qtyHtml}</td>
                       ${showAmount ? `<td class="col-tight">${r.isSetSub ? '-' : (r.amount === null ? '時價' : money(r.amount))}</td>` : ''}
                     </tr>
@@ -4986,14 +5164,16 @@
           <button class="btn btn-xs ${state.printSize==='lg'?'btn-amber':''}" data-action="p-size" data-sz="lg">特大</button>
         </div>
         <div class="p-bar-row">
-          <button class="btn btn-xs ${o.period==='中午'?'btn-navy':''}" data-action="p-period" data-p="中午">中午</button>
-          <button class="btn btn-xs ${o.period!=='中午'?'btn-navy':''}" data-action="p-period" data-p="下午">下午</button>
+          <button class="btn btn-xs ${o.period==='中午'?'btn-navy':''}" style="flex:0.85 1 0%;" data-action="p-period" data-p="中午">中午</button>
+          <button class="btn btn-xs ${o.period!=='中午'?'btn-navy':''}" style="flex:0.85 1 0%;" data-action="p-period" data-p="下午">下午</button>
           <span class="p-bar-sep"></span>
-          <button class="btn btn-xs ${state.printSort!=='order'?'btn-blue':''}" data-action="p-sort" data-s="category">依分類</button>
-          <button class="btn btn-xs ${state.printSort==='order'?'btn-blue':''}" data-action="p-sort" data-s="order">依點菜</button>
+          <button class="btn btn-xs ${state.printSort!=='order'?'btn-blue':''}" style="flex:1.1 1 0%;" data-action="p-sort" data-s="category">依分類</button>
+          <button class="btn btn-xs ${state.printSort==='order'?'btn-blue':''}" style="flex:1.1 1 0%;" data-action="p-sort" data-s="order">依點菜</button>
           <span class="p-bar-sep"></span>
-          <button class="btn btn-xs p-bar-wide ${state.printPaper==='a4_center'?'btn-green':''}" data-action="p-paper" data-paper="a4_center">半張A4</button>
-          <button class="btn btn-xs p-bar-wide ${state.printPaper==='thermal_110'?'btn-green':''}" data-action="p-paper" data-paper="thermal_110">110mm</button>
+          <button class="btn btn-xs ${state.printPaper==='a4_center'?'btn-green':''}" style="flex:1.15 1 0%;" data-action="p-paper" data-paper="a4_center">半張A4</button>
+          <button class="btn btn-xs ${state.printPaper==='thermal_110'?'btn-green':''}" style="flex:1.15 1 0%;" data-action="p-paper" data-paper="thermal_110">110mm</button>
+          <span class="p-bar-sep"></span>
+          <button class="btn btn-xs ${state.printHidePortion?'btn-red':''}" style="flex:1.35 1 0%;" data-action="p-hide-portion" title="切換顯示或隱藏份量欄">${state.printHidePortion?'已隱份量':'隱藏份量'}</button>
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
           <input class="fc" style="padding:5px 8px; font-size:12.5px;" placeholder="即時修改全單備注..." value="${escHtml(o.orderNote || '')}" data-action="p-note-chg" />
@@ -5014,6 +5194,78 @@
       </div>
     `, '580px', 'is-print');
     DataSyncEngine.refreshPrinterAgent();
+  }
+
+  function closePrintCopiesDialog() {
+    state.printCopiesCtx = null;
+    const ov = document.getElementById('print-copies-overlay');
+    if (ov) ov.remove();
+  }
+
+  function renderPrintCopiesDialog() {
+    const ctx = state.printCopiesCtx;
+    if (!ctx) return;
+    const copies = Math.max(1, Math.min(20, Number(ctx.copies || 3)));
+    const hit = (state.printerAgents || []).find(a => a.agentId === state.selectedPrinterAgent);
+    const printerLabel = hit?.agentName || state.selectedPrinterAgent || '櫃檯印表機';
+    const isOnline = hit ? (Date.now() - Number(hit.onlineAt || 0)) < 90000 : true;
+
+    let ov = document.getElementById('print-copies-overlay');
+    if (!ov) {
+      ov = document.createElement('div');
+      ov.id = 'print-copies-overlay';
+      ov.className = 'no-print';
+      ov.style.cssText = 'position:fixed; inset:0; z-index:9990; background:rgba(15,23,42,0.58); display:flex; align-items:center; justify-content:center; padding:14px;';
+      document.body.appendChild(ov);
+    }
+    ov.innerHTML = `
+      <div style="width:100%; max-width:360px; background:#fff; border-radius:14px; overflow:hidden; box-shadow:0 18px 40px rgba(0,0,0,0.35);">
+        <div class="modal-header" style="padding:10px 14px;">
+          <h3 class="modal-title" style="font-size:15.5px;">🖨️ 請確認列印張數</h3>
+          <button class="modal-close" data-action="pc-close">✕</button>
+        </div>
+        <div style="padding:14px; display:flex; flex-direction:column; gap:12px;">
+          <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:9px; padding:8px 10px; font-size:13px; display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <span style="color:#475569; font-weight:700;">目標印表機</span>
+            <strong style="color:#0f172a; font-size:14px;">${isOnline ? '🟢' : '⚪'} ${escHtml(printerLabel)}</strong>
+          </div>
+          <div style="display:flex; align-items:center; justify-content:center; gap:14px; padding:6px 0;">
+            <button type="button" class="btn" style="width:48px; height:48px; font-size:22px; font-weight:900; padding:0;" data-action="pc-adj" data-d="-1">−</button>
+            <div style="min-width:96px; text-align:center;">
+              <div style="font-size:34px; font-weight:900; color:#1d4ed8; line-height:1.1;">${copies} <span style="font-size:16px; color:#334155;">張</span></div>
+            </div>
+            <button type="button" class="btn" style="width:48px; height:48px; font-size:22px; font-weight:900; padding:0;" data-action="pc-adj" data-d="1">＋</button>
+          </div>
+          <div style="display:grid; grid-template-columns:repeat(5, 1fr); gap:6px;">
+            ${[1, 2, 3, 4, 5].map(n => `<button type="button" class="btn btn-sm ${copies === n ? 'btn-amber' : ''}" style="padding:7px 2px;" data-action="pc-set" data-n="${n}">${n}張</button>`).join('')}
+          </div>
+        </div>
+        <div class="modal-footer" style="display:flex; gap:8px; padding:10px 14px;">
+          <button type="button" class="btn" style="flex:0.8;" data-action="pc-close">取消</button>
+          <button type="button" class="btn btn-blue" style="flex:1.5; font-size:15px;" data-action="pc-confirm">📡 確認列印（${copies} 張）</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function openPrintCopiesDialog(isCold = false) {
+    const container = isCold
+      ? (document.querySelector('#submodal-box #print-sheets-container') || document.getElementById('print-sheets-container'))
+      : (document.querySelector('#modal-box #print-sheets-container') || document.getElementById('print-sheets-container'));
+    if (!container) return;
+    const o = !isCold ? state.orders.find(x => x.id === state.modalOrderId) : null;
+    const widthMm = state.printPaper === 'thermal_110' ? 110 : 92;
+    const title = isCold
+      ? `涼菜出單 (${state.filterDate})`
+      : (o ? `${o.name} (${o.date} ${o.time})` : '龍星出單');
+    state.printCopiesCtx = {
+      html: container.innerHTML,
+      title,
+      widthMm,
+      orderId: o ? o.id : null,
+      copies: 3
+    };
+    renderPrintCopiesDialog();
   }
 
   // =========================================================================
@@ -5047,7 +5299,11 @@
             if (m.mode === 'set') priceTxt = `${money(m.price)} / 桌 (${(m.subItems || []).length}道)`;
             else if (m.mode === 'variants') priceTxt = (m.variants || []).map(v => `${v.label}${v.price}`).join(' / ');
             else if (m.mode === 'range') priceTxt = `${m.min}~${m.max}/${m.unit || '份'}`;
-            else if (m.mode === 'market') priceTxt = `時價/${m.unit || '份'}`;
+            else if (m.mode === 'market') {
+              priceTxt = m.weighable
+                ? `時價・⚖️秤重 (${Number(m.weightPrice || 0) > 0 ? `${money(m.weightPrice)}/${m.weightUnit || '兩'}` : `依${m.weightUnit || '兩'}`})`
+                : `時價/${m.unit || '份'}`;
+            }
             else priceTxt = `${money(m.price)}/${m.unit || '份'}`;
             if (m.mode !== 'set' && m.mode !== 'variants' && Number(m.defaultQty || 1) > 1) {
               priceTxt += `（預設 ${m.defaultQty}${shortUnit(m.unit)}）`;
@@ -5290,6 +5546,7 @@
     if (g('de-presets')) ctx.presetsStr = g('de-presets').value;
     if (g('de-flavors')) ctx.flavorsStr = g('de-flavors').value;
     if (g('de-sizes')) ctx.sizesStr = g('de-sizes').value;
+    if (g('de-wprice')) ctx.weightPrice = Math.max(0, Number(g('de-wprice').value || 0));
 
     const varRows = document.querySelectorAll('[data-de-var-row]');
     if (varRows.length > 0) {
@@ -5398,6 +5655,28 @@
           </div>
           <input id="de-sizes" class="fc" style="width:100%;" value="${escHtml(ctx.sizesStr || '')}" placeholder="例如：大,中,小" />
         </div>
+        <div style="margin-top:9px; padding:9px; background:#fffbeb; border:1px solid #fcd34d; border-radius:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+            <strong style="font-size:12.5px; color:#92400e;">⚖️ 秤重計價設定（兩／斤／公斤）</strong>
+            <button type="button" class="btn btn-xs ${ctx.weighable ? 'btn-amber' : ''}" data-action="de-weigh-toggle">
+              ${ctx.weighable ? '✓ 已啟用預設秤重' : '未啟用（點擊啟用）'}
+            </button>
+          </div>
+          ${ctx.weighable ? `
+            <div style="display:grid; grid-template-columns:1.3fr 1fr; gap:8px; margin-top:8px; align-items:end;">
+              <div>
+                <label style="font-size:11.5px; font-weight:800; color:#78350f; display:block; margin-bottom:4px;">預設秤重單位</label>
+                <div style="display:flex; gap:4px;">
+                  ${['兩', '斤', '公斤'].map(u => `<button type="button" class="btn btn-xs ${(ctx.weightUnit || '兩') === u ? 'btn-navy' : ''}" style="flex:1;" data-action="de-wunit" data-u="${u}">${u}</button>`).join('')}
+                </div>
+              </div>
+              <div>
+                <label style="font-size:11.5px; font-weight:800; color:#78350f;">參考單價（元／${escHtml(ctx.weightUnit || '兩')}，選填）</label>
+                <input id="de-wprice" type="number" min="0" step="10" class="fc" style="width:100%;" value="${Number(ctx.weightPrice || 0)}" placeholder="0 表示現場填" />
+              </div>
+            </div>
+          ` : `<div style="font-size:11.5px; color:#78350f; margin-top:4px;">啟用後，點這道菜會自動開啟「兩／斤／公斤」秤重計算器（未啟用時點菜頁仍可手動切換使用）。</div>`}
+        </div>
         ${defQtyBlock}
       `;
     }
@@ -5466,7 +5745,7 @@
   // =========================================================================
   // 12. 連線設定彈窗（方案 A Firebase + 方案 B 區網熱備援 + 復網安全合併）
   // =========================================================================
-  const LAN_SERVER_JS = "// =========================================================================\n// 龍星餐廳 POS v20 — 零相依 Node.js 區網熱備援 ＋ 櫃檯遠端靜默列印伺服器\n// 執行方式：雙擊「啟動區網伺服器.bat」或於終端機執行 node server.js\n// 功能：\n//   1. 直接提供同資料夾內的 index.html（iOS Safari 同源連線，徹底避開 HTTPS→HTTP 封鎖）\n//   2. 平時有外網時每 20 秒自動鏡像 Firebase 至 longxing_db.json（熱備援）\n//   3. 斷網期間提供全店多台 iPhone / iPad 即時同步（SSE 推送 + 逐筆合併防覆蓋）\n//   4. 外網恢復時自動偵測，支援差異預覽、雙邊自動備份與安全三方合併回傳 Firebase\n//   5. 遠端自動列印：接收 iPhone / iPad（走 Firebase 或區網）送來的出單，免彈窗直接送印櫃檯 USB 印表機\n// =========================================================================\nconst http = require(\u0027http\u0027);\nconst https = require(\u0027https\u0027);\nconst fs = require(\u0027fs\u0027);\nconst path = require(\u0027path\u0027);\nconst os = require(\u0027os\u0027);\nconst { execFile } = require(\u0027child_process\u0027);\n\nconst PORT = Number(process.env.PORT || 3000);\nconst DB_PATH = path.join(__dirname, \u0027longxing_db.json\u0027);\nconst CFG_PATH = path.join(__dirname, \u0027longxing_lan_config.json\u0027);\nconst BACKUP_DIR = path.join(__dirname, \u0027backups\u0027);\nconst PRINT_TMP_DIR = path.join(os.tmpdir(), \u0027longxing_pos_print\u0027);\n\nconst DEFAULT_DB = {\n  version: 1,\n  orders: [],\n  deletedOrders: {},\n  menu: null,\n  poolSplit: {},\n  poolSplitMeta: {},\n  meta: {\n    ordersUpdatedAt: 0,\n    menuUpdatedAt: 0,\n    poolSplitUpdatedAt: 0,\n    lastMirrorAt: null,\n    lastMergeToFbAt: null\n  },\n  dirty: {\n    orders: false,\n    menu: false,\n    poolSplit: false\n  }\n};\n\nfunction loadJson(filePath, fallback) {\n  try {\n    if (fs.existsSync(filePath)) {\n      return JSON.parse(fs.readFileSync(filePath, \u0027utf8\u0027));\n    }\n  } catch (e) {\n    console.error(`[讀取失敗] ${filePath}:`, e.message);\n  }\n  return JSON.parse(JSON.stringify(fallback));\n}\n\nfunction saveJsonAtomic(filePath, obj) {\n  const tmp = `${filePath}.tmp`;\n  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), \u0027utf8\u0027);\n  fs.renameSync(tmp, filePath);\n}\n\nconst RAW_HOST = (os.hostname() || \u0027pc\u0027).toLowerCase().replace(/[^a-z0-9_-]/g, \u0027\u0027).slice(0, 24) || \u0027counter\u0027;\nconst IS_MANAGER_PC = RAW_HOST === \u0027desktop-qu3rncm\u0027;\nconst DEFAULT_CFG = IS_MANAGER_PC ? {\n  agentId: \u0027manager\u0027,\n  agentName: \u0027經理室印表機\u0027,\n  fbUrl: \u0027https://longxing-pos-5d8ba-default-rtdb.asia-southeast1.firebasedatabase.app/\u0027,\n  cloudUrl: \u0027https://pinchun0314.github.io/longxing-pos/\u0027,\n  printerName: \u0027\u0027,\n  printOffsetXMm: -2,\n  mirrorEnabled: false,\n  peerPrinters: [{ agentId: \u0027counter\u0027, agentName: \u0027櫃檯印表機\u0027, url: \u0027http://192.168.4.52:3000\u0027 }]\n} : {\n  agentId: RAW_HOST,\n  agentName: \u0027櫃檯印表機\u0027,\n  fbUrl: \u0027https://longxing-pos-5d8ba-default-rtdb.asia-southeast1.firebasedatabase.app/\u0027,\n  cloudUrl: \u0027https://pinchun0314.github.io/longxing-pos/\u0027,\n  printerName: \u0027\u0027,\n  printOffsetXMm: -2,\n  mirrorEnabled: true,\n  peerPrinters: [{ agentId: \u0027manager\u0027, agentName: \u0027經理室印表機\u0027, url: \u0027http://192.168.4.62:3000\u0027 }]\n};\nlet cfg = loadJson(CFG_PATH, DEFAULT_CFG);\nif (!cfg.agentId) cfg.agentId = DEFAULT_CFG.agentId;\nif (!cfg.agentName) cfg.agentName = DEFAULT_CFG.agentName;\nif (!cfg.fbUrl) cfg.fbUrl = DEFAULT_CFG.fbUrl;\nif (!cfg.cloudUrl) cfg.cloudUrl = DEFAULT_CFG.cloudUrl;\nif (cfg.mirrorEnabled === undefined) cfg.mirrorEnabled = DEFAULT_CFG.mirrorEnabled;\nif (!Array.isArray(cfg.peerPrinters)) cfg.peerPrinters = DEFAULT_CFG.peerPrinters;\nlet db = (() =\u003e {\n  const loaded = loadJson(DB_PATH, DEFAULT_DB);\n  return {\n    ...DEFAULT_DB,\n    ...loaded,\n    orders: Array.isArray(loaded.orders) ? loaded.orders : [],\n    deletedOrders: (loaded.deletedOrders \u0026\u0026 typeof loaded.deletedOrders === \u0027object\u0027) ? loaded.deletedOrders : {},\n    poolSplit: (loaded.poolSplit \u0026\u0026 typeof loaded.poolSplit === \u0027object\u0027) ? loaded.poolSplit : {},\n    poolSplitMeta: (loaded.poolSplitMeta \u0026\u0026 typeof loaded.poolSplitMeta === \u0027object\u0027) ? loaded.poolSplitMeta : {},\n    meta: { ...DEFAULT_DB.meta, ...(loaded.meta || {}) },\n    dirty: { ...DEFAULT_DB.dirty, ...(loaded.dirty || {}) }\n  };\n})();\n\nlet fbOnline = false;\nlet fbLastCheckAt = null;\nlet fbLastError = \u0027\u0027;\nlet detectedPrinter = cfg.printerName || \u0027\u0027;\nconst sseClients = new Set();\nconst processedPrintJobs = new Set();\nlet printChain = Promise.resolve();\n\nfunction getLanIps() {\n  const nets = os.networkInterfaces();\n  const ips = [];\n  for (const name of Object.keys(nets)) {\n    for (const net of nets[name] || []) {\n      if (net.family === \u0027IPv4\u0027 \u0026\u0026 !net.internal) {\n        ips.push(net.address);\n      }\n    }\n  }\n  return ips;\n}\n\nfunction getDirtySummary() {\n  const d = db.dirty || {};\n  const parts = [];\n  if (d.orders) parts.push(\u0027訂位訂單\u0027);\n  if (d.menu) parts.push(\u0027菜單／估清\u0027);\n  if (d.poolSplit) parts.push(\u0027水池拆分\u0027);\n  return {\n    hasDirty: parts.length \u003e 0,\n    orders: !!d.orders,\n    menu: !!d.menu,\n    poolSplit: !!d.poolSplit,\n    labels: parts\n  };\n}\n\nfunction buildStatusPayload() {\n  return {\n    ok: true,\n    port: PORT,\n    agentId: cfg.agentId,\n    agentName: cfg.agentName,\n    lanIps: getLanIps().map(ip =\u003e `http://${ip}:${PORT}`),\n    fbUrl: cfg.fbUrl || \u0027\u0027,\n    cloudUrl: cfg.cloudUrl || \u0027\u0027,\n    printerName: cfg.printerName || detectedPrinter || \u0027(Windows 預設印表機)\u0027,\n    peerPrinters: (cfg.peerPrinters || []).map(p =\u003e ({ agentId: p.agentId, agentName: p.agentName || p.agentId, url: p.url })),\n    fbOnline,\n    fbLastCheckAt,\n    fbLastError,\n    fbLastMirrorAt: db.meta.lastMirrorAt || null,\n    lastMergeToFbAt: db.meta.lastMergeToFbAt || null,\n    version: db.version || 1,\n    ordersCount: Array.isArray(db.orders) ? db.orders.length : 0,\n    dirty: getDirtySummary(),\n    clients: sseClients.size,\n    serverTime: new Date().toLocaleTimeString(\u0027zh-TW\u0027, { hour12: false })\n  };\n}\n\nfunction broadcastEvent(eventName, payload) {\n  const msg = `event: ${eventName}\\ndata: ${JSON.stringify(payload)}\\n\\n`;\n  for (const res of sseClients) {\n    try { res.write(msg); } catch (e) { sseClients.delete(res); }\n  }\n}\n\n// ==================== Windows 靜默列印引擎（免彈窗、支援 105mm/110mm 置中與自動分頁） ====================\nfunction findHeadlessBrowser() {\n  const candidates = [\n    \u0027C:\\\\Program Files (x86)\\\\Microsoft\\\\Edge\\\\Application\\\\msedge.exe\u0027,\n    \u0027C:\\\\Program Files\\\\Microsoft\\\\Edge\\\\Application\\\\msedge.exe\u0027,\n    \u0027C:\\\\Program Files\\\\Google\\\\Chrome\\\\Application\\\\chrome.exe\u0027,\n    \u0027C:\\\\Program Files (x86)\\\\Google\\\\Chrome\\\\Application\\\\chrome.exe\u0027\n  ];\n  return candidates.find(p =\u003e fs.existsSync(p)) || \u0027\u0027;\n}\n\nfunction execFileAsync(cmd, args, timeoutMs = 25000) {\n  return new Promise((resolve, reject) =\u003e {\n    execFile(cmd, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) =\u003e {\n      if (err) {\n        err.stdout = stdout;\n        err.stderr = stderr;\n        return reject(err);\n      }\n      resolve({ stdout: String(stdout || \u0027\u0027), stderr: String(stderr || \u0027\u0027) });\n    });\n  });\n}\n\nconst VIRTUAL_PRINTER_RE = /(onenote|microsoft print to pdf|microsoft xps|adobe pdf|fax|send to)/i;\n\nasync function detectWindowsPrinters() {\n  if (process.platform !== \u0027win32\u0027) return { printers: [], defaultPrinter: \u0027\u0027 };\n  try {\n    const ps = `Get-CimInstance Win32_Printer | Select-Object Name, Default, PortName, Local, WorkOffline | ConvertTo-Json -Compress`;\n    const { stdout } = await execFileAsync(\u0027powershell.exe\u0027, [\u0027-NoProfile\u0027, \u0027-ExecutionPolicy\u0027, \u0027Bypass\u0027, \u0027-Command\u0027, ps], 8000);\n    const parsed = JSON.parse(stdout.trim() || \u0027[]\u0027);\n    const arr = (Array.isArray(parsed) ? parsed : [parsed]).filter(Boolean);\n    const winDef = arr.find(p =\u003e p.Default) || null;\n    const isRealLocal = (p) =\u003e p \u0026\u0026 p.Name \u0026\u0026 !p.Name.startsWith(\u0027\\\\\\\\\u0027) \u0026\u0026 !VIRTUAL_PRINTER_RE.test(p.Name);\n    const isUsbPort = (p) =\u003e p \u0026\u0026 /^USB/i.test(String(p.PortName || \u0027\u0027));\n\n    // 智慧優先順序：1. 本機實體預設印表機 → 2. USB 埠實體印表機（自動避開失效的 \\\\網路共用印表機）→ 3. 其他本機實體印表機 → 4. Windows 預設\n    let picked = \u0027\u0027;\n    if (winDef \u0026\u0026 isRealLocal(winDef) \u0026\u0026 !winDef.WorkOffline) {\n      picked = winDef.Name;\n    } else {\n      const usbOnline = arr.find(p =\u003e isRealLocal(p) \u0026\u0026 isUsbPort(p) \u0026\u0026 !p.WorkOffline);\n      const usbAny = arr.find(p =\u003e isRealLocal(p) \u0026\u0026 isUsbPort(p));\n      const localAny = arr.find(p =\u003e isRealLocal(p) \u0026\u0026 !p.WorkOffline) || arr.find(p =\u003e isRealLocal(p));\n      picked = (usbOnline || usbAny || localAny || winDef)?.Name || \u0027\u0027;\n    }\n    if (!cfg.printerName \u0026\u0026 picked) detectedPrinter = picked;\n    return { printers: arr, defaultPrinter: picked || winDef?.Name || \u0027\u0027 };\n  } catch (e) {\n    return { printers: [], defaultPrinter: \u0027\u0027 };\n  }\n}\n\nfunction buildStandaloneReceiptHtml(job) {\n  const widthMm = Number(job.widthMm) === 110 ? 110 : (Number(job.widthMm) || 92);\n  // 內部以 384px 排版確保粗框與大字體絕不撐爆右邊界，列印時再等比精準縮放至實體寬度(92mm / 110mm)置中\n  const pxW = widthMm === 110 ? 416 : 384;\n  return `\u003c!DOCTYPE html\u003e\n\u003chtml lang=\"zh-TW\"\u003e\n\u003chead\u003e\n\u003cmeta charset=\"UTF-8\" /\u003e\n\u003cstyle\u003e\n  * { box-sizing: border-box; }\n  html, body {\n    margin: 0; padding: 0; background: #fff; color: #000;\n    font-family: \"Microsoft JhengHei\", \"Noto Sans TC\", \"PingFang TC\", sans-serif;\n    width: ${pxW}px; overflow-x: hidden;\n  }\n  .receipt-108, .cold-slip {\n    --ps: 1.42;\n    width: ${pxW}px !important; max-width: ${pxW}px !important;\n    background: #fff; color: #000;\n    padding: 8px 6px; box-shadow: none !important; margin: 0 !important;\n    font-family: \"Microsoft JhengHei\", \"Noto Sans TC\", sans-serif;\n    overflow: hidden;\n  }\n  .receipt-108.print-size-sm { --ps: 1.18; }\n  .receipt-108.print-size-md { --ps: 1.34; }\n  .receipt-108.print-size-lg { --ps: 1.42; }\n  .r108-head { text-align: center; border-bottom: 1px solid #000; padding-bottom: 2px; margin-bottom: 3px; }\n  .r108-title { font-size: 12px; font-weight: 800; line-height: 1.15; color: #000; }\n  .r108-info { width: 100%; border-collapse: collapse; margin-bottom: 6px; }\n  .r108-info th, .r108-info td { border: 1.5px solid #000; padding: 4px 5px; vertical-align: middle; color: #000; }\n  .r108-info th { width: 1%; white-space: nowrap; background: #f1f5f9; text-align: center; font-size: calc(17px * var(--ps)); font-weight: 900; padding: 4px 6px; }\n  .r108-info td { font-size: calc(20px * var(--ps)); font-weight: 900; line-height: 1.25; text-align: center; }\n  .r108-info td.r108-info-note { text-align: left; }\n  .r108-datetime { font-size: calc(19.5px * var(--ps)); font-weight: 900; line-height: 1.25; }\n  .r108-customer { font-size: calc(22px * var(--ps)); font-weight: 900; line-height: 1.2; }\n  .r108-table-emph { background: #000 !important; color: #fff !important; padding: 2px 8px; border-radius: 3px; font-size: calc(22px * var(--ps)); font-weight: 900; display: inline-block; margin-right: 4px; }\n  .r108-dishes { width: 100%; border-collapse: collapse; table-layout: auto; margin-bottom: 7px; }\n  .r108-dishes th, .r108-dishes td { border: 1.5px solid #000; padding: 5px 4px; vertical-align: top; color: #000; }\n  .r108-dishes th { background: #f1f5f9; font-weight: 900; font-size: calc(16.5px * var(--ps)); white-space: nowrap; }\n  .r108-dishes .col-name { font-size: calc(20px * var(--ps)); font-weight: 900; line-height: 1.28; word-break: break-word; }\n  .r108-dish-note { font-size: calc(16.5px * var(--ps)); font-weight: 800; line-height: 1.25; margin-top: 2px; }\n  .r108-total-tag { font-size: calc(16.5px * var(--ps)); font-weight: 900; }\n  .r108-dishes .col-tight { width: 1%; white-space: nowrap; text-align: right; padding: 5px 3px; font-size: calc(19px * var(--ps)); font-weight: 900; line-height: 1.28; }\n  .r108-subqty { font-size: calc(15px * var(--ps)); font-weight: 900; }\n  .r108-extra { border: 1.5px solid #000; min-height: 82px; padding: 5px 6px; color: #000; }\n  .r108-extra-title { font-size: calc(17px * var(--ps)); font-weight: 900; margin-bottom: 3px; }\n  .r108-extra-body { font-size: calc(18px * var(--ps)); font-weight: 800; white-space: pre-wrap; line-height: 1.3; }\n  .cold-slip-head { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1.5px solid #000; padding-bottom: 2px; margin-bottom: 4px; font-weight: 800; font-size: 13px; }\n  .cold-slip-page-tag { font-size: 12px; font-weight: 800; }\n  .cold-cust-card { margin-bottom: 8px; }\n  .cold-cust-table { width: 100%; border-collapse: collapse; border: 2px solid #000; color: #000; }\n  .cold-cust-table th, .cold-cust-table td { border: 1.5px solid #000; padding: 5px 6px; vertical-align: middle; line-height: 1.28; }\n  .cold-cust-table th { background: #f1f5f9; font-size: 17px; font-weight: 900; text-align: center; white-space: nowrap; width: 1%; }\n  .cold-cust-table td.cold-val-name { font-size: 20px; font-weight: 900; }\n  .cold-cust-table td.cold-val-meta { font-size: 17.5px; font-weight: 900; }\n  .cold-cust-table td.cold-val-dish { font-size: 18.5px; font-weight: 900; word-break: break-word; }\n  .cold-cust-table td.cold-val-qty { font-size: 18px; font-weight: 900; text-align: right; white-space: nowrap; width: 1%; }\n  .cold-dish-note { font-size: 15px; font-weight: 800; margin-top: 2px; }\n\u003c/style\u003e\n\u003c/head\u003e\n\u003cbody\u003e${job.html || \u0027\u0027}\u003c/body\u003e\n\u003c/html\u003e`;\n}\n\nasync function printHtmlSilently(job) {\n  if (process.platform !== \u0027win32\u0027) {\n    throw new Error(\u0027靜默列印僅支援 Windows 櫃檯電腦\u0027);\n  }\n  const browser = findHeadlessBrowser();\n  if (!browser) throw new Error(\u0027找不到 Edge 或 Chrome 瀏覽器，無法繪製出單\u0027);\n\n  fs.mkdirSync(PRINT_TMP_DIR, { recursive: true });\n  const jobId = String(job.id || `job_${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, \u0027\u0027);\n  const htmlPath = path.join(PRINT_TMP_DIR, `${jobId}.html`);\n  const pngPath = path.join(PRINT_TMP_DIR, `${jobId}.png`);\n  const profileDir = path.join(PRINT_TMP_DIR, \u0027headless_profile\u0027);\n\n  const widthMm = Number(job.widthMm) === 110 ? 110 : (Number(job.widthMm) || 92);\n  const pxW = widthMm === 110 ? 416 : 384;\n  fs.writeFileSync(htmlPath, buildStandaloneReceiptHtml(job), \u0027utf8\u0027);\n\n  try {\n    // 1. 以 3 倍解析度（約 288 DPI）繪製清晰出單圖檔\n    await execFileAsync(browser, [\n      \u0027--headless=new\u0027,\n      \u0027--disable-gpu\u0027,\n      \u0027--no-sandbox\u0027,\n      \u0027--hide-scrollbars\u0027,\n      `--user-data-dir=${profileDir}`,\n      `--window-size=${pxW},4200`,\n      \u0027--force-device-scale-factor=3\u0027,\n      `--screenshot=${pngPath}`,\n      \u0027file:///\u0027 + htmlPath.replace(/\\\\/g, \u0027/\u0027)\n    ], 20000);\n\n    if (!fs.existsSync(pngPath)) throw new Error(\u0027出單圖檔繪製失敗\u0027);\n\n    // 2. 透過 Windows 內建 .NET PrintDocument 裁切實際高度、水平置中並自動跨頁列印至目標印表機\n    const targetPrinter = (job.printerName || cfg.printerName || detectedPrinter || \u0027\u0027).trim();\n    const targetWidthHundredthIn = (widthMm / 25.4 * 100).toFixed(2);\n    const offsetXMm = Number.isFinite(Number(job.offsetXMm)) ? Number(job.offsetXMm) : (Number.isFinite(Number(cfg.printOffsetXMm)) ? Number(cfg.printOffsetXMm) : -2);\n    const offsetXHundredthIn = (offsetXMm / 25.4 * 100).toFixed(2);\n    const escPs = (s) =\u003e String(s || \u0027\u0027).replace(/\u0027/g, \"\u0027\u0027\");\n    const dryRunPdf = job.dryRunPdfPath ? escPs(job.dryRunPdfPath) : \u0027\u0027;\n\n    const psScript = `\nAdd-Type -AssemblyName System.Drawing\n$src = [System.Drawing.Bitmap]::FromFile(\u0027${escPs(pngPath)}\u0027)\ntry {\n  $w = $src.Width\n  $h = $src.Height\n  $lastY = 40\n  for ($y = $h - 1; $y -ge 0; $y -= 4) {\n    $found = $false\n    for ($x = 0; $x -lt $w; $x += 8) {\n      $c = $src.GetPixel($x, $y)\n      if ($c.R -lt 250 -or $c.G -lt 250 -or $c.B -lt 250) { $found = $true; break }\n    }\n    if ($found) { $lastY = [Math]::Min($h, $y + 36); break }\n  }\n  $cropped = $src.Clone([System.Drawing.Rectangle]::new(0, 0, $w, $lastY), $src.PixelFormat)\n  $pd = New-Object System.Drawing.Printing.PrintDocument\n  $pd.DocumentName = \u0027龍星餐廳出單\u0027\n  $pd.PrintController = New-Object System.Drawing.Printing.StandardPrintController\n  ${dryRunPdf ? `\n  $pd.PrinterSettings.PrinterName = \u0027Microsoft Print to PDF\u0027\n  $pd.PrinterSettings.PrintToFile = $true\n  $pd.PrinterSettings.PrintFileName = \u0027${dryRunPdf}\u0027\n  ` : (targetPrinter ? `$pd.PrinterSettings.PrinterName = \u0027${escPs(targetPrinter)}\u0027` : \u0027\u0027)}\n  if (-not $pd.PrinterSettings.IsValid) {\n    throw \"找不到印表機：$($pd.PrinterSettings.PrinterName)\"\n  }\n  $usedPrinter = $pd.PrinterSettings.PrinterName\n  $targetW = [double]${targetWidthHundredthIn}\n  $offsetX = [double]${offsetXHundredthIn}\n  $scale = $targetW / $cropped.Width\n  $script:yOff = 0\n\n  $pd.add_PrintPage({\n    param($sender, $ev)\n    $ev.Graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic\n    $pageW = $ev.PageBounds.Width\n    $pageH = $ev.PageBounds.Height\n    $marginY = 39.4\n    $availH = [Math]::Max(100, $pageH - ($marginY * 2))\n    $slicePx = [int][Math]::Floor($availH / $scale)\n    $remainPx = $cropped.Height - $script:yOff\n    $drawPx = [Math]::Min($slicePx, $remainPx)\n    $drawH = $drawPx * $scale\n    $drawX = [Math]::Max(0, (($pageW - $targetW) / 2.0) + $offsetX)\n\n    $srcRect = [System.Drawing.RectangleF]::new(0, $script:yOff, $cropped.Width, $drawPx)\n    $dstRect = [System.Drawing.RectangleF]::new($drawX, $marginY, $targetW, $drawH)\n    $ev.Graphics.DrawImage($cropped, $dstRect, $srcRect, [System.Drawing.GraphicsUnit]::Pixel)\n\n    $script:yOff += $drawPx\n    $ev.HasMorePages = ($script:yOff -lt $cropped.Height)\n  })\n  $pd.Print()\n  $cropped.Dispose()\n  Write-Output (\"PRINTED_OK:\" + $usedPrinter)\n} finally {\n  $src.Dispose()\n}\n`;\n    const { stdout } = await execFileAsync(\u0027powershell.exe\u0027, [\u0027-NoProfile\u0027, \u0027-ExecutionPolicy\u0027, \u0027Bypass\u0027, \u0027-Command\u0027, psScript], 30000);\n    const m = stdout.match(/PRINTED_OK:(.*)/);\n    const usedPrinter = m ? m[1].trim() : (targetPrinter || \u0027預設印表機\u0027);\n    console.log(`[遠端列印成功] ${job.title || jobId} → ${usedPrinter} (${widthMm}mm 置中)`);\n    return { ok: true, printer: usedPrinter, printedAt: new Date().toLocaleTimeString(\u0027zh-TW\u0027, { hour12: false }) };\n  } finally {\n    try { fs.unlinkSync(htmlPath); } catch (e) {}\n    try { fs.unlinkSync(pngPath); } catch (e) {}\n  }\n}\n\nfunction enqueuePrintJob(job) {\n  const run = printChain.then(() =\u003e printHtmlSilently(job));\n  printChain = run.catch(() =\u003e {});\n  return run;\n}\n\nfunction forwardPrintToPeer(peerUrl, job) {\n  return new Promise((resolve, reject) =\u003e {\n    let u;\n    try { u = new URL(\u0027/api/print-job\u0027, peerUrl); } catch (e) { return reject(new Error(\u0027第二台主機網址格式無效\u0027)); }\n    const payload = JSON.stringify({ ...job, targetAgentId: \u0027\u0027 });\n    const mod = u.protocol === \u0027https:\u0027 ? https : http;\n    const req = mod.request({\n      hostname: u.hostname,\n      port: u.port || (u.protocol === \u0027https:\u0027 ? 443 : 80),\n      path: u.pathname,\n      method: \u0027POST\u0027,\n      headers: { \u0027Content-Type\u0027: \u0027application/json\u0027, \u0027Content-Length\u0027: Buffer.byteLength(payload) }\n    }, (res) =\u003e {\n      let raw = \u0027\u0027;\n      res.setEncoding(\u0027utf8\u0027);\n      res.on(\u0027data\u0027, c =\u003e raw += c);\n      res.on(\u0027end\u0027, () =\u003e {\n        try {\n          const j = JSON.parse(raw || \u0027{}\u0027);\n          if (res.statusCode \u003e= 200 \u0026\u0026 res.statusCode \u003c 300 \u0026\u0026 j.ok) return resolve(j);\n          reject(new Error(j.error || `遠端主機 HTTP ${res.statusCode}`));\n        } catch (e) {\n          reject(new Error(`遠端主機回應異常 (${res.statusCode})`));\n        }\n      });\n    });\n    req.setTimeout(25000, () =\u003e req.destroy(new Error(\u0027轉發至另一台主機逾時\u0027)));\n    req.on(\u0027error\u0027, reject);\n    req.write(payload);\n    req.end();\n  });\n}\n\n// ==================== 合併演算法（與前端共用規則） ====================\nfunction pruneDeleted(delMap) {\n  const out = {};\n  const cutoff = Date.now() - 30 * 24 * 3600 * 1000;\n  for (const [id, ts] of Object.entries(delMap || {})) {\n    const n = Number(ts || 0);\n    if (n \u003e= cutoff) out[id] = n;\n  }\n  return out;\n}\n\nfunction mergeOrdersData(baseOrders, baseDeleted, incomingOrders, incomingDeleted) {\n  const del = pruneDeleted({ ...(baseDeleted || {}) });\n  for (const [id, ts] of Object.entries(incomingDeleted || {})) {\n    del[id] = Math.max(Number(del[id] || 0), Number(ts || 0));\n  }\n  const map = new Map();\n  for (const o of (baseOrders || [])) {\n    if (!o || !o.id) continue;\n    map.set(o.id, o);\n  }\n  for (const o of (incomingOrders || [])) {\n    if (!o || !o.id) continue;\n    const prev = map.get(o.id);\n    if (!prev) {\n      map.set(o.id, o);\n    } else {\n      const prevTs = Number(prev.updatedAt || 0);\n      const nextTs = Number(o.updatedAt || 0);\n      if (nextTs \u003e= prevTs) map.set(o.id, o);\n    }\n  }\n  const merged = [];\n  for (const [id, o] of map.entries()) {\n    const delTs = Number(del[id] || 0);\n    const ordTs = Number(o.updatedAt || 0);\n    if (delTs \u003e 0 \u0026\u0026 delTs \u003e= ordTs) continue;\n    merged.push(o);\n  }\n  return { orders: merged, deletedOrders: del };\n}\n\nfunction mergeMenuData(baseMenu, incomingMenu) {\n  if (!incomingMenu || !Array.isArray(incomingMenu.menu)) return baseMenu;\n  if (!baseMenu || !Array.isArray(baseMenu.menu)) return incomingMenu;\n  const baseDishMap = new Map(baseMenu.menu.map(d =\u003e [d.id, d]));\n  const mergedDishes = incomingMenu.menu.map(d =\u003e {\n    const prev = baseDishMap.get(d.id);\n    if (!prev) return d;\n    const prevAvTs = Number(prev.availUpdatedAt || 0);\n    const nextAvTs = Number(d.availUpdatedAt || 0);\n    if (prevAvTs \u003e nextAvTs) {\n      return { ...d, available: prev.available, availUpdatedAt: prevAvTs };\n    }\n    return d;\n  });\n  return {\n    ...incomingMenu,\n    menu: mergedDishes,\n    categories: Array.isArray(incomingMenu.categories) ? incomingMenu.categories : baseMenu.categories,\n    platterPlates: Array.isArray(incomingMenu.platterPlates) \u0026\u0026 incomingMenu.platterPlates.length\n      ? incomingMenu.platterPlates\n      : (baseMenu.platterPlates || [])\n  };\n}\n\nfunction mergePoolSplitData(baseMap, baseMeta, incMap, incMeta) {\n  const outMap = { ...(baseMap || {}) };\n  const outMeta = { ...(baseMeta || {}) };\n  const keys = new Set([...Object.keys(outMap), ...Object.keys(incMap || {})]);\n  for (const k of keys) {\n    const bTs = Number(outMeta[k] || 0);\n    const iTs = Number((incMeta || {})[k] || 0);\n    if (Object.prototype.hasOwnProperty.call(incMap || {}, k)) {\n      if (!Object.prototype.hasOwnProperty.call(outMap, k) || iTs \u003e= bTs) {\n        outMap[k] = !!incMap[k];\n        outMeta[k] = Math.max(bTs, iTs);\n      }\n    }\n  }\n  return { poolSplit: outMap, poolSplitMeta: outMeta };\n}\n\n// ==================== Firebase HTTPS 工具 ====================\nfunction normalizeFbBase(url) {\n  return String(url || \u0027\u0027).trim().replace(/\\/+$/, \u0027\u0027);\n}\n\nfunction fbPathRequest(method, relPath, bodyObj = null, timeoutMs = 8000) {\n  return new Promise((resolve, reject) =\u003e {\n    const base = normalizeFbBase(cfg.fbUrl);\n    if (!base) return reject(new Error(\u0027尚未設定 Firebase URL\u0027));\n    const fullUrl = `${base}/longxing_pos/${relPath}.json`;\n    let u;\n    try { u = new URL(fullUrl); } catch (e) { return reject(new Error(\u0027Firebase URL 格式無效\u0027)); }\n    const mod = u.protocol === \u0027http:\u0027 ? http : https;\n    const payload = bodyObj !== null ? JSON.stringify(bodyObj) : null;\n    const req = mod.request({\n      hostname: u.hostname,\n      port: u.port || (u.protocol === \u0027http:\u0027 ? 80 : 443),\n      path: u.pathname + u.search,\n      method,\n      headers: payload ? {\n        \u0027Content-Type\u0027: \u0027application/json\u0027,\n        \u0027Content-Length\u0027: Buffer.byteLength(payload)\n      } : {}\n    }, (res) =\u003e {\n      let raw = \u0027\u0027;\n      res.setEncoding(\u0027utf8\u0027);\n      res.on(\u0027data\u0027, chunk =\u003e raw += chunk);\n      res.on(\u0027end\u0027, () =\u003e {\n        if (res.statusCode \u003e= 200 \u0026\u0026 res.statusCode \u003c 300) {\n          try { resolve(raw ? JSON.parse(raw) : null); }\n          catch (e) { resolve(null); }\n        } else {\n          reject(new Error(`Firebase HTTP ${res.statusCode}: ${raw.slice(0, 100)}`));\n        }\n      });\n    });\n    req.setTimeout(timeoutMs, () =\u003e {\n      req.destroy(new Error(\u0027連線逾時\u0027));\n    });\n    req.on(\u0027error\u0027, reject);\n    if (payload) req.write(payload);\n    req.end();\n  });\n}\n\nfunction fbRequest(method, key, bodyObj = null, timeoutMs = 8000) {\n  return fbPathRequest(method, encodeURIComponent(key), bodyObj, timeoutMs);\n}\n\n// ==================== Firebase 雲端列印佇列輪詢（每 3 秒檢查） ====================\nlet fbPrintBusy = false;\nasync function pollFirebasePrintQueue() {\n  if (fbPrintBusy || !normalizeFbBase(cfg.fbUrl)) return;\n  fbPrintBusy = true;\n  try {\n    const queue = await fbRequest(\u0027GET\u0027, \u0027printQueue\u0027, null, 5000);\n    if (!queue || typeof queue !== \u0027object\u0027) return;\n    const now = Date.now();\n    for (const [id, job] of Object.entries(queue)) {\n      if (!job || typeof job !== \u0027object\u0027) continue;\n      const age = now - Number(job.createdAt || 0);\n      // 超過 1 小時的舊紀錄自動清理，保持雲端乾淨\n      if (age \u003e 3600 * 1000) {\n        fbPathRequest(\u0027DELETE\u0027, `printQueue/${encodeURIComponent(id)}`).catch(() =\u003e {});\n        continue;\n      }\n      if (job.status !== \u0027pending\u0027 || processedPrintJobs.has(id)) continue;\n      // 僅認領指定給本機 agentId（或舊版未指定且本機為 counter / 啟用鏡像的主機）的列印單\n      const targetId = String(job.targetAgentId || \u0027\u0027).trim();\n      if (targetId) {\n        if (targetId !== cfg.agentId) continue;\n      } else if (cfg.agentId !== \u0027counter\u0027 \u0026\u0026 !cfg.mirrorEnabled) {\n        continue;\n      }\n      // 超過 10 分鐘未印的過期佇列避免誤印舊單\n      if (age \u003e 10 * 60 * 1000) {\n        fbPathRequest(\u0027PATCH\u0027, `printQueue/${encodeURIComponent(id)}`, { status: \u0027expired\u0027 }).catch(() =\u003e {});\n        continue;\n      }\n\n      processedPrintJobs.add(id);\n      console.log(`[收到雲端遠端出單][${cfg.agentName}] ${job.title || id} (${job.widthMm || 92}mm)`);\n      await fbPathRequest(\u0027PATCH\u0027, `printQueue/${encodeURIComponent(id)}`, {\n        status: \u0027printing\u0027,\n        agentId: cfg.agentId,\n        agentName: cfg.agentName,\n        startedAt: Date.now()\n      }).catch(() =\u003e {});\n\n      try {\n        const res = await enqueuePrintJob({ ...job, id });\n        await fbPathRequest(\u0027PATCH\u0027, `printQueue/${encodeURIComponent(id)}`, {\n          status: \u0027done\u0027,\n          agentId: cfg.agentId,\n          agentName: cfg.agentName,\n          printer: res.printer,\n          printedAt: res.printedAt,\n          doneAt: Date.now()\n        }).catch(() =\u003e {});\n      } catch (err) {\n        console.error(`[遠端列印失敗][${cfg.agentName}] ${id}:`, err.message);\n        await fbPathRequest(\u0027PATCH\u0027, `printQueue/${encodeURIComponent(id)}`, {\n          status: \u0027error\u0027,\n          agentId: cfg.agentId,\n          agentName: cfg.agentName,\n          error: err.message || String(err),\n          doneAt: Date.now()\n        }).catch(() =\u003e {});\n      }\n    }\n  } catch (e) {\n    // 斷網期間靜默跳過，由區網 /api/print-job 接手\n  } finally {\n    fbPrintBusy = false;\n  }\n}\n\nasync function sendPrinterHeartbeat() {\n  if (!normalizeFbBase(cfg.fbUrl)) return;\n  const payload = {\n    agentId: cfg.agentId,\n    agentName: cfg.agentName || cfg.agentId,\n    onlineAt: Date.now(),\n    printerName: cfg.printerName || detectedPrinter || \u0027Windows 預設印表機\u0027,\n    lanIps: getLanIps().map(ip =\u003e `http://${ip}:${PORT}`)\n  };\n  try {\n    await fbPathRequest(\u0027PUT\u0027, `printerAgents/${encodeURIComponent(cfg.agentId)}`, payload, 5000);\n    if (cfg.mirrorEnabled || cfg.agentId === \u0027counter\u0027) {\n      await fbRequest(\u0027PUT\u0027, \u0027printerAgent\u0027, payload, 5000).catch(() =\u003e {});\n    }\n  } catch (e) {}\n}\n\nasync function fetchFirebaseAll() {\n  const [orders, deletedOrders, menu, poolSplitObj] = await Promise.all([\n    fbRequest(\u0027GET\u0027, \u0027orders\u0027),\n    fbRequest(\u0027GET\u0027, \u0027deletedOrders\u0027).catch(() =\u003e null),\n    fbRequest(\u0027GET\u0027, \u0027menu\u0027),\n    fbRequest(\u0027GET\u0027, \u0027poolSplit\u0027).catch(() =\u003e null)\n  ]);\n  return {\n    orders: Array.isArray(orders) ? orders : [],\n    deletedOrders: (deletedOrders \u0026\u0026 typeof deletedOrders === \u0027object\u0027) ? deletedOrders : {},\n    menu: (menu \u0026\u0026 typeof menu === \u0027object\u0027) ? menu : null,\n    poolSplit: (poolSplitObj \u0026\u0026 typeof poolSplitObj === \u0027object\u0027 \u0026\u0026 poolSplitObj.map) ? poolSplitObj.map : (poolSplitObj \u0026\u0026 typeof poolSplitObj === \u0027object\u0027 \u0026\u0026 !Array.isArray(poolSplitObj) ? poolSplitObj : {}),\n    poolSplitMeta: (poolSplitObj \u0026\u0026 typeof poolSplitObj === \u0027object\u0027 \u0026\u0026 poolSplitObj.meta) ? poolSplitObj.meta : {}\n  };\n}\n\nlet mirrorBusy = false;\nasync function checkAndMirrorFirebase(forcePull = false) {\n  if (mirrorBusy || !normalizeFbBase(cfg.fbUrl)) return;\n  mirrorBusy = true;\n  const prevOnline = fbOnline;\n  try {\n    const dirty = getDirtySummary();\n    if (dirty.hasDirty \u0026\u0026 !forcePull) {\n      await fbRequest(\u0027GET\u0027, \u0027orders\u0027, null, 5000);\n      fbOnline = true;\n      fbLastError = \u0027\u0027;\n      fbLastCheckAt = new Date().toLocaleTimeString(\u0027zh-TW\u0027, { hour12: false });\n      if (!prevOnline) {\n        console.log(`[外網恢復] 偵測到 Firebase 可連線，等待人工確認合併回傳`);\n        broadcastEvent(\u0027status\u0027, buildStatusPayload());\n      }\n    } else {\n      const remote = await fetchFirebaseAll();\n      fbOnline = true;\n      fbLastError = \u0027\u0027;\n      fbLastCheckAt = new Date().toLocaleTimeString(\u0027zh-TW\u0027, { hour12: false });\n\n      const prevStr = JSON.stringify({ o: db.orders, d: db.deletedOrders, m: db.menu, p: db.poolSplit });\n      if (remote.orders.length \u003e 0 || db.orders.length === 0) {\n        db.orders = remote.orders;\n      }\n      db.deletedOrders = pruneDeleted(remote.deletedOrders);\n      if (remote.menu \u0026\u0026 Array.isArray(remote.menu.menu)) {\n        db.menu = remote.menu;\n      }\n      if (remote.poolSplit \u0026\u0026 typeof remote.poolSplit === \u0027object\u0027) {\n        db.poolSplit = remote.poolSplit;\n        db.poolSplitMeta = remote.poolSplitMeta || {};\n      }\n      db.meta.lastMirrorAt = fbLastCheckAt;\n      const nextStr = JSON.stringify({ o: db.orders, d: db.deletedOrders, m: db.menu, p: db.poolSplit });\n      if (prevStr !== nextStr) {\n        db.version = (db.version || 1) + 1;\n        saveJsonAtomic(DB_PATH, db);\n        broadcastEvent(\u0027update\u0027, { version: db.version, source: \u0027firebase-mirror\u0027, status: buildStatusPayload() });\n      } else {\n        saveJsonAtomic(DB_PATH, db);\n        if (!prevOnline) broadcastEvent(\u0027status\u0027, buildStatusPayload());\n      }\n    }\n    sendPrinterHeartbeat();\n  } catch (e) {\n    fbOnline = false;\n    fbLastError = e.message || String(e);\n    fbLastCheckAt = new Date().toLocaleTimeString(\u0027zh-TW\u0027, { hour12: false });\n    if (prevOnline) {\n      console.log(`[外網斷線] Firebase 無法連線 (${fbLastError})，區網主機持續待命`);\n      broadcastEvent(\u0027status\u0027, buildStatusPayload());\n    }\n  } finally {\n    mirrorBusy = false;\n  }\n}\n\nfunction orderSummary(o) {\n  return {\n    id: o.id,\n    date: o.date || \u0027\u0027,\n    time: o.time || \u0027\u0027,\n    name: o.name || \u0027(未命名)\u0027,\n    tablesCount: Number(o.tablesCount || 1),\n    tables: Array.isArray(o.tables) ? o.tables : [],\n    itemsCount: Array.isArray(o.items) ? o.items.length : 0,\n    updatedAt: Number(o.updatedAt || 0)\n  };\n}\n\nfunction orderCoreEqual(a, b) {\n  const strip = (o) =\u003e {\n    const c = { ...o };\n    delete c.updatedAt;\n    return JSON.stringify(c);\n  };\n  return strip(a) === strip(b);\n}\n\nasync function computeMergePreview() {\n  const remote = await fetchFirebaseAll();\n  const fbMap = new Map(remote.orders.map(o =\u003e [o.id, o]));\n  const lanMap = new Map((db.orders || []).map(o =\u003e [o.id, o]));\n  const lanDel = db.deletedOrders || {};\n  const fbDel = remote.deletedOrders || {};\n\n  const onlyInLan = [];\n  const onlyInFb = [];\n  const updatedInLan = [];\n  const updatedInFb = [];\n  const deletedInLan = [];\n  const conflicts = [];\n\n  for (const [id, lanO] of lanMap.entries()) {\n    const fbO = fbMap.get(id);\n    if (!fbO) {\n      const fbDelTs = Number(fbDel[id] || 0);\n      if (fbDelTs \u003e Number(lanO.updatedAt || 0)) {\n        conflicts.push({ id, lan: orderSummary(lanO), fb: null, reason: \u0027雲端已刪除，但區網有更新\u0027 });\n      } else {\n        onlyInLan.push(orderSummary(lanO));\n      }\n    } else if (!orderCoreEqual(lanO, fbO)) {\n      const lTs = Number(lanO.updatedAt || 0);\n      const fTs = Number(fbO.updatedAt || 0);\n      if (lTs \u003e fTs) {\n        updatedInLan.push({ id, lan: orderSummary(lanO), fb: orderSummary(fbO) });\n      } else if (fTs \u003e lTs) {\n        updatedInFb.push({ id, lan: orderSummary(lanO), fb: orderSummary(fbO) });\n      } else {\n        conflicts.push({ id, lan: orderSummary(lanO), fb: orderSummary(fbO), reason: \u0027兩邊內容不同（無較新時間戳）\u0027 });\n      }\n    }\n  }\n\n  for (const [id, fbO] of fbMap.entries()) {\n    if (!lanMap.has(id)) {\n      const lanDelTs = Number(lanDel[id] || 0);\n      if (lanDelTs \u003e 0 \u0026\u0026 lanDelTs \u003e= Number(fbO.updatedAt || 0)) {\n        deletedInLan.push(orderSummary(fbO));\n      } else {\n        onlyInFb.push(orderSummary(fbO));\n      }\n    }\n  }\n\n  return {\n    ok: true,\n    fbCount: remote.orders.length,\n    lanCount: db.orders.length,\n    onlyInLan,\n    onlyInFb,\n    updatedInLan,\n    updatedInFb,\n    deletedInLan,\n    conflicts,\n    dirty: getDirtySummary(),\n    remote\n  };\n}\n\nfunction ensureBackupDir() {\n  if (!fs.existsSync(BACKUP_DIR)) fs.mkdirSync(BACKUP_DIR, { recursive: true });\n}\n\nasync function executeMergeToFirebase(options = {}) {\n  const preview = await computeMergePreview();\n  const remote = preview.remote;\n\n  ensureBackupDir();\n  const stamp = new Date().toISOString().replace(/[:.]/g, \u0027-\u0027).slice(0, 19);\n  const fbBackupPath = path.join(BACKUP_DIR, `fb_before_merge_${stamp}.json`);\n  const lanBackupPath = path.join(BACKUP_DIR, `lan_before_merge_${stamp}.json`);\n  saveJsonAtomic(fbBackupPath, remote);\n  saveJsonAtomic(lanBackupPath, db);\n\n  const choices = options.choices || {};\n  const mergedResult = mergeOrdersData(remote.orders, remote.deletedOrders, db.orders, db.deletedOrders);\n\n  const fbMap = new Map(remote.orders.map(o =\u003e [o.id, o]));\n  const lanMap = new Map((db.orders || []).map(o =\u003e [o.id, o]));\n  const finalMap = new Map(mergedResult.orders.map(o =\u003e [o.id, o]));\n  for (const [id, pick] of Object.entries(choices)) {\n    if (pick === \u0027lan\u0027 \u0026\u0026 lanMap.has(id)) {\n      finalMap.set(id, { ...lanMap.get(id), updatedAt: Date.now() });\n      delete mergedResult.deletedOrders[id];\n    } else if (pick === \u0027fb\u0027) {\n      if (fbMap.has(id)) {\n        finalMap.set(id, fbMap.get(id));\n        delete mergedResult.deletedOrders[id];\n      } else {\n        finalMap.delete(id);\n      }\n    }\n  }\n  const finalOrders = Array.from(finalMap.values());\n  const finalDeleted = pruneDeleted(mergedResult.deletedOrders);\n  const finalPool = mergePoolSplitData(remote.poolSplit, remote.poolSplitMeta, db.poolSplit, db.poolSplitMeta);\n\n  const pushMenu = options.pushMenu !== undefined ? !!options.pushMenu : !!db.dirty.menu;\n  let finalMenu = remote.menu || db.menu;\n  if (pushMenu \u0026\u0026 db.menu) {\n    finalMenu = mergeMenuData(remote.menu, db.menu);\n  }\n\n  await fbRequest(\u0027PUT\u0027, \u0027orders\u0027, finalOrders);\n  await fbRequest(\u0027PUT\u0027, \u0027deletedOrders\u0027, finalDeleted);\n  await fbRequest(\u0027PUT\u0027, \u0027poolSplit\u0027, { map: finalPool.poolSplit, meta: finalPool.poolSplitMeta });\n  if (pushMenu \u0026\u0026 finalMenu) {\n    await fbRequest(\u0027PUT\u0027, \u0027menu\u0027, finalMenu);\n  }\n\n  db.orders = finalOrders;\n  db.deletedOrders = finalDeleted;\n  db.poolSplit = finalPool.poolSplit;\n  db.poolSplitMeta = finalPool.poolSplitMeta;\n  if (finalMenu) db.menu = finalMenu;\n  db.dirty = { orders: false, menu: false, poolSplit: false };\n  db.meta.lastMergeToFbAt = new Date().toLocaleTimeString(\u0027zh-TW\u0027, { hour12: false });\n  db.meta.lastMirrorAt = db.meta.lastMergeToFbAt;\n  db.version = (db.version || 1) + 1;\n  saveJsonAtomic(DB_PATH, db);\n\n  broadcastEvent(\u0027update\u0027, { version: db.version, source: \u0027merge-complete\u0027, status: buildStatusPayload() });\n\n  return {\n    ok: true,\n    totalOrders: finalOrders.length,\n    preservedFromFb: preview.onlyInFb.length,\n    addedFromLan: preview.onlyInLan.length,\n    pushedMenu: pushMenu,\n    backupFiles: [path.basename(fbBackupPath), path.basename(lanBackupPath)]\n  };\n}\n\n// ==================== HTTP 請求處理 ====================\nfunction readBody(req) {\n  return new Promise((resolve, reject) =\u003e {\n    let raw = \u0027\u0027;\n    req.on(\u0027data\u0027, chunk =\u003e {\n      raw += chunk;\n      if (raw.length \u003e 25 * 1024 * 1024) reject(new Error(\u0027Payload too large\u0027));\n    });\n    req.on(\u0027end\u0027, () =\u003e resolve(raw));\n    req.on(\u0027error\u0027, reject);\n  });\n}\n\nfunction sendJson(res, status, obj) {\n  res.writeHead(status, {\n    \u0027Content-Type\u0027: \u0027application/json; charset=utf-8\u0027,\n    \u0027Cache-Control\u0027: \u0027no-store\u0027\n  });\n  res.end(JSON.stringify(obj));\n}\n\nconst server = http.createServer(async (req, res) =\u003e {\n  res.setHeader(\u0027Access-Control-Allow-Origin\u0027, \u0027*\u0027);\n  res.setHeader(\u0027Access-Control-Allow-Methods\u0027, \u0027GET,POST,PUT,OPTIONS\u0027);\n  res.setHeader(\u0027Access-Control-Allow-Headers\u0027, \u0027Content-Type\u0027);\n  if (req.method === \u0027OPTIONS\u0027) { res.writeHead(204); return res.end(); }\n\n  const urlObj = new URL(req.url, `http://${req.headers.host || \u0027localhost\u0027}`);\n  const pathname = urlObj.pathname;\n\n  // 1. 提供主網頁（支援 iOS Safari 同源開啟，徹底避開 HTTPS→HTTP 封鎖）\n  if (pathname === \u0027/\u0027 || pathname === \u0027/index.html\u0027) {\n    const candidates = [\u0027index.html\u0027, \u0027longxing_pos.html\u0027];\n    const found = candidates.map(n =\u003e path.join(__dirname, n)).find(p =\u003e fs.existsSync(p));\n    if (found) {\n      res.writeHead(200, {\n        \u0027Content-Type\u0027: \u0027text/html; charset=utf-8\u0027,\n        \u0027Cache-Control\u0027: \u0027no-store\u0027\n      });\n      return res.end(fs.readFileSync(found));\n    }\n    res.writeHead(404, { \u0027Content-Type\u0027: \u0027text/plain; charset=utf-8\u0027 });\n    return res.end(\u0027找不到 index.html，請將 index.html 放在與 server.js 相同的資料夾中。\u0027);\n  }\n\n  // 2. SSE 即時推送頻道\n  if (pathname === \u0027/api/events\u0027) {\n    res.writeHead(200, {\n      \u0027Content-Type\u0027: \u0027text/event-stream; charset=utf-8\u0027,\n      \u0027Cache-Control\u0027: \u0027no-cache, no-transform\u0027,\n      \u0027Connection\u0027: \u0027keep-alive\u0027\n    });\n    res.write(`event: status\\ndata: ${JSON.stringify(buildStatusPayload())}\\n\\n`);\n    sseClients.add(res);\n    const keepAlive = setInterval(() =\u003e {\n      try { res.write(\u0027: ping\\n\\n\u0027); } catch (e) { clearInterval(keepAlive); sseClients.delete(res); }\n    }, 20000);\n    req.on(\u0027close\u0027, () =\u003e {\n      clearInterval(keepAlive);\n      sseClients.delete(res);\n    });\n    return;\n  }\n\n  // 3. 狀態與印表機清單\n  if (pathname === \u0027/api/status\u0027 \u0026\u0026 req.method === \u0027GET\u0027) {\n    return sendJson(res, 200, buildStatusPayload());\n  }\n  if (pathname === \u0027/api/printers\u0027 \u0026\u0026 req.method === \u0027GET\u0027) {\n    const info = await detectWindowsPrinters();\n    return sendJson(res, 200, { ok: true, ...info, selected: cfg.printerName || info.defaultPrinter });\n  }\n\n  // 4. 區網直接遠端列印（支援本機印表機、轉發至第 2 台區網主機，或兩台同時印！）\n  if (pathname === \u0027/api/print-job\u0027 \u0026\u0026 req.method === \u0027POST\u0027) {\n    try {\n      const job = JSON.parse(await readBody(req) || \u0027{}\u0027);\n      if (!job.html) return sendJson(res, 400, { ok: false, error: \u0027缺少列印內容\u0027 });\n      const targetId = String(job.targetAgentId || \u0027\u0027).trim();\n      if (targetId \u0026\u0026 targetId !== cfg.agentId \u0026\u0026 targetId !== \u0027__all__\u0027) {\n        const peer = (cfg.peerPrinters || []).find(p =\u003e p.agentId === targetId \u0026\u0026 p.url);\n        if (!peer) return sendJson(res, 404, { ok: false, error: `找不到指定區網印表機：${targetId}` });\n        const r = await forwardPrintToPeer(peer.url, job);\n        return sendJson(res, 200, { ...r, agentName: peer.agentName || peer.agentId });\n      }\n      if (targetId === \u0027__all__\u0027) {\n        const tasks = [\n          enqueuePrintJob({ ...job, id: job.id || `lan_${Date.now()}` }).then(r =\u003e ({ agentName: cfg.agentName, ...r }))\n        ];\n        for (const peer of (cfg.peerPrinters || [])) {\n          if (peer \u0026\u0026 peer.url) {\n            tasks.push(forwardPrintToPeer(peer.url, job).then(r =\u003e ({ agentName: peer.agentName || peer.agentId, ...r })));\n          }\n        }\n        const results = await Promise.all(tasks);\n        return sendJson(res, 200, { ok: true, printer: results.map(r =\u003e `${r.agentName}(${r.printer})`).join(\u0027、\u0027), results });\n      }\n      const result = await enqueuePrintJob({ ...job, id: job.id || `lan_${Date.now()}` });\n      return sendJson(res, 200, { ...result, agentName: cfg.agentName });\n    } catch (e) {\n      return sendJson(res, 500, { ok: false, error: e.message || \u0027列印失敗\u0027 });\n    }\n  }\n\n  // 5. 伺服器設定（同步 Firebase URL / Cloud URL / 印表機名稱）\n  if (pathname === \u0027/api/config\u0027) {\n    if (req.method === \u0027GET\u0027) return sendJson(res, 200, cfg);\n    if (req.method === \u0027POST\u0027) {\n      try {\n        const body = JSON.parse(await readBody(req) || \u0027{}\u0027);\n        let changed = false;\n        if (typeof body.fbUrl === \u0027string\u0027 \u0026\u0026 body.fbUrl.trim() \u0026\u0026 body.fbUrl.trim() !== cfg.fbUrl) {\n          cfg.fbUrl = body.fbUrl.trim();\n          changed = true;\n        }\n        if (typeof body.cloudUrl === \u0027string\u0027 \u0026\u0026 body.cloudUrl.trim() \u0026\u0026 body.cloudUrl.trim() !== cfg.cloudUrl) {\n          cfg.cloudUrl = body.cloudUrl.trim();\n          changed = true;\n        }\n        if (typeof body.printerName === \u0027string\u0027 \u0026\u0026 body.printerName.trim() !== cfg.printerName) {\n          cfg.printerName = body.printerName.trim();\n          changed = true;\n        }\n        if (changed) {\n          saveJsonAtomic(CFG_PATH, cfg);\n          checkAndMirrorFirebase(false);\n        }\n        return sendJson(res, 200, { ok: true, cfg, status: buildStatusPayload() });\n      } catch (e) {\n        return sendJson(res, 400, { ok: false, error: e.message });\n      }\n    }\n  }\n\n  // 6. 一次拉取完整資料包\n  if (pathname === \u0027/api/bundle\u0027 \u0026\u0026 req.method === \u0027GET\u0027) {\n    return sendJson(res, 200, {\n      version: db.version,\n      orders: db.orders,\n      deletedOrders: db.deletedOrders,\n      menu: db.menu,\n      poolSplit: db.poolSplit,\n      poolSplitMeta: db.poolSplitMeta,\n      status: buildStatusPayload()\n    });\n  }\n\n  // 7. 立即觸發檢查外網／熱備援鏡像\n  if (pathname === \u0027/api/mirror-now\u0027 \u0026\u0026 req.method === \u0027POST\u0027) {\n    await checkAndMirrorFirebase(false);\n    return sendJson(res, 200, buildStatusPayload());\n  }\n\n  // 8. 復網差異預覽與安全合併回傳 Firebase\n  if (pathname === \u0027/api/merge-preview\u0027 \u0026\u0026 req.method === \u0027GET\u0027) {\n    try {\n      const preview = await computeMergePreview();\n      delete preview.remote;\n      return sendJson(res, 200, preview);\n    } catch (e) {\n      return sendJson(res, 502, { ok: false, error: e.message || \u0027無法連線 Firebase\u0027 });\n    }\n  }\n\n  if (pathname === \u0027/api/merge-to-firebase\u0027 \u0026\u0026 req.method === \u0027POST\u0027) {\n    try {\n      const body = JSON.parse(await readBody(req) || \u0027{}\u0027);\n      const result = await executeMergeToFirebase(body);\n      return sendJson(res, 200, result);\n    } catch (e) {\n      return sendJson(res, 502, { ok: false, error: e.message || \u0027合併回傳失敗\u0027 });\n    }\n  }\n\n  // 9. 相容原有 /api/orders、/api/menu、/api/poolSplit 讀寫（逐筆合併）\n  if (pathname.startsWith(\u0027/api/\u0027)) {\n    const key = pathname.replace(\u0027/api/\u0027, \u0027\u0027).split(\u0027/\u0027)[0];\n    if (req.method === \u0027GET\u0027) {\n      if (key === \u0027orders\u0027) return sendJson(res, 200, db.orders);\n      if (key === \u0027deletedOrders\u0027) return sendJson(res, 200, db.deletedOrders);\n      if (key === \u0027menu\u0027) return sendJson(res, 200, db.menu);\n      if (key === \u0027poolSplit\u0027) return sendJson(res, 200, { map: db.poolSplit, meta: db.poolSplitMeta });\n      return sendJson(res, 404, { ok: false, error: \u0027Unknown key\u0027 });\n    }\n\n    if (req.method === \u0027POST\u0027 || req.method === \u0027PUT\u0027) {\n      try {\n        const payload = JSON.parse(await readBody(req) || \u0027null\u0027);\n        if (key === \u0027orders\u0027) {\n          const incOrders = Array.isArray(payload) ? payload : (Array.isArray(payload?.orders) ? payload.orders : []);\n          const incDel = (!Array.isArray(payload) \u0026\u0026 payload?.deletedOrders) ? payload.deletedOrders : {};\n          const merged = mergeOrdersData(db.orders, db.deletedOrders, incOrders, incDel);\n          db.orders = merged.orders;\n          db.deletedOrders = merged.deletedOrders;\n          db.meta.ordersUpdatedAt = Date.now();\n          db.dirty.orders = true;\n        } else if (key === \u0027deletedOrders\u0027 \u0026\u0026 payload \u0026\u0026 typeof payload === \u0027object\u0027) {\n          const merged = mergeOrdersData(db.orders, db.deletedOrders, [], payload);\n          db.orders = merged.orders;\n          db.deletedOrders = merged.deletedOrders;\n          db.dirty.orders = true;\n        } else if (key === \u0027menu\u0027 \u0026\u0026 payload \u0026\u0026 Array.isArray(payload.menu)) {\n          db.menu = mergeMenuData(db.menu, payload);\n          db.meta.menuUpdatedAt = Date.now();\n          db.dirty.menu = true;\n        } else if (key === \u0027poolSplit\u0027 \u0026\u0026 payload \u0026\u0026 typeof payload === \u0027object\u0027) {\n          const incMap = payload.map || payload;\n          const incMeta = payload.meta || {};\n          const merged = mergePoolSplitData(db.poolSplit, db.poolSplitMeta, incMap, incMeta);\n          db.poolSplit = merged.poolSplit;\n          db.poolSplitMeta = merged.poolSplitMeta;\n          db.meta.poolSplitUpdatedAt = Date.now();\n          db.dirty.poolSplit = true;\n        } else {\n          return sendJson(res, 400, { ok: false, error: \u0027Invalid payload\u0027 });\n        }\n\n        db.version = (db.version || 1) + 1;\n        saveJsonAtomic(DB_PATH, db);\n        broadcastEvent(\u0027update\u0027, { version: db.version, key, status: buildStatusPayload() });\n        return sendJson(res, 200, { ok: true, version: db.version, status: buildStatusPayload() });\n      } catch (e) {\n        return sendJson(res, 400, { ok: false, error: e.message });\n      }\n    }\n  }\n\n  res.writeHead(404, { \u0027Content-Type\u0027: \u0027text/plain; charset=utf-8\u0027 });\n  res.end(\u0027Not Found\u0027);\n});\n\nserver.listen(PORT, \u00270.0.0.0\u0027, async () =\u003e {\n  const pInfo = await detectWindowsPrinters();\n  const ips = getLanIps();\n  console.log(\u0027==============================================================\u0027);\n  console.log(`  龍星餐廳 POS v21 — [${cfg.agentName}] 區網熱備援＋遠端列印主機已啟動！`);\n  console.log(\u0027==============================================================\u0027);\n  if (ips.length) {\n    ips.forEach(ip =\u003e console.log(`  📱 本機區網網址： http://${ip}:${PORT}`));\n  } else {\n    console.log(`  📱 本機測試網址： http://localhost:${PORT}`);\n  }\n  console.log(`  🏷️  主機識別代號： ${cfg.agentId}（${cfg.agentName}）`);\n  console.log(`  🖨️  目標印表機： ${cfg.printerName || detectedPrinter || \u0027(Windows 預設印表機)\u0027}`);\n  const realList = (pInfo.printers || []).filter(p =\u003e !VIRTUAL_PRINTER_RE.test(p.Name || \u0027\u0027));\n  if (realList.length) {\n    console.log(\u0027  📋 本機偵測到的實體／網路印表機：\u0027);\n    realList.forEach(p =\u003e console.log(`     - ${p.Name} [埠:${p.PortName || \u0027?\u0027}]${p.Default ? \u0027 (系統預設)\u0027 : \u0027\u0027}${p.WorkOffline ? \u0027 [離線]\u0027 : \u0027\u0027}`));\n  }\n  console.log(`  ☁️  Firebase 連線： ${cfg.fbUrl || \u0027(尚未設定)\u0027}`);\n  console.log(`  📡 資料庫熱備援： ${cfg.mirrorEnabled ? \u0027開啟（主伺服器）\u0027 : \u0027關閉（純遠端列印從機）\u0027}`);\n  console.log(\u0027==============================================================\u0027);\n\n  if (cfg.mirrorEnabled) {\n    checkAndMirrorFirebase(false);\n    setInterval(() =\u003e checkAndMirrorFirebase(false), 20000);\n  }\n  if (IS_MANAGER_PC \u0026\u0026 cfg.agentId === \u0027manager\u0027 \u0026\u0026 normalizeFbBase(cfg.fbUrl)) {\n    fbPathRequest(\u0027DELETE\u0027, `printerAgents/${encodeURIComponent(RAW_HOST)}`, null, 5000).catch(() =\u003e {});\n  }\n  sendPrinterHeartbeat();\n  setInterval(() =\u003e pollFirebasePrintQueue(), 3000);\n  setInterval(() =\u003e sendPrinterHeartbeat(), 25000);\n});\n";
+  const LAN_SERVER_JS = "// =========================================================================\n// 龍星餐廳 POS v20 — 零相依 Node.js 區網熱備援 ＋ 櫃檯遠端靜默列印伺服器\n// 執行方式：雙擊「啟動區網伺服器.bat」或於終端機執行 node server.js\n// 功能：\n//   1. 直接提供同資料夾內的 index.html（iOS Safari 同源連線，徹底避開 HTTPS→HTTP 封鎖）\n//   2. 平時有外網時每 20 秒自動鏡像 Firebase 至 longxing_db.json（熱備援）\n//   3. 斷網期間提供全店多台 iPhone / iPad 即時同步（SSE 推送 + 逐筆合併防覆蓋）\n//   4. 外網恢復時自動偵測，支援差異預覽、雙邊自動備份與安全三方合併回傳 Firebase\n//   5. 遠端自動列印：接收 iPhone / iPad（走 Firebase 或區網）送來的出單，免彈窗直接送印櫃檯 USB 印表機\n// =========================================================================\nconst http = require(\u0027http\u0027);\nconst https = require(\u0027https\u0027);\nconst fs = require(\u0027fs\u0027);\nconst path = require(\u0027path\u0027);\nconst os = require(\u0027os\u0027);\nconst { execFile } = require(\u0027child_process\u0027);\n\nconst PORT = Number(process.env.PORT || 3000);\nconst DB_PATH = path.join(__dirname, \u0027longxing_db.json\u0027);\nconst CFG_PATH = path.join(__dirname, \u0027longxing_lan_config.json\u0027);\nconst BACKUP_DIR = path.join(__dirname, \u0027backups\u0027);\nconst PRINT_TMP_DIR = path.join(os.tmpdir(), \u0027longxing_pos_print\u0027);\n\nconst DEFAULT_DB = {\n  version: 1,\n  orders: [],\n  deletedOrders: {},\n  menu: null,\n  poolSplit: {},\n  poolSplitMeta: {},\n  meta: {\n    ordersUpdatedAt: 0,\n    menuUpdatedAt: 0,\n    poolSplitUpdatedAt: 0,\n    lastMirrorAt: null,\n    lastMergeToFbAt: null\n  },\n  dirty: {\n    orders: false,\n    menu: false,\n    poolSplit: false\n  }\n};\n\nfunction loadJson(filePath, fallback) {\n  try {\n    if (fs.existsSync(filePath)) {\n      return JSON.parse(fs.readFileSync(filePath, \u0027utf8\u0027));\n    }\n  } catch (e) {\n    console.error(`[讀取失敗] ${filePath}:`, e.message);\n  }\n  return JSON.parse(JSON.stringify(fallback));\n}\n\nfunction saveJsonAtomic(filePath, obj) {\n  const tmp = `${filePath}.tmp`;\n  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), \u0027utf8\u0027);\n  fs.renameSync(tmp, filePath);\n}\n\nconst RAW_HOST = (os.hostname() || \u0027pc\u0027).toLowerCase().replace(/[^a-z0-9_-]/g, \u0027\u0027).slice(0, 24) || \u0027counter\u0027;\nconst IS_MANAGER_PC = RAW_HOST === \u0027desktop-qu3rncm\u0027;\nconst DEFAULT_CFG = IS_MANAGER_PC ? {\n  agentId: \u0027manager\u0027,\n  agentName: \u0027經理室印表機\u0027,\n  fbUrl: \u0027https://longxing-pos-5d8ba-default-rtdb.asia-southeast1.firebasedatabase.app/\u0027,\n  cloudUrl: \u0027https://pinchun0314.github.io/longxing-pos/\u0027,\n  printerName: \u0027\u0027,\n  printOffsetXMm: -2,\n  mirrorEnabled: false,\n  peerPrinters: [{ agentId: \u0027counter\u0027, agentName: \u0027櫃檯印表機\u0027, url: \u0027http://192.168.4.52:3000\u0027 }]\n} : {\n  agentId: RAW_HOST,\n  agentName: \u0027櫃檯印表機\u0027,\n  fbUrl: \u0027https://longxing-pos-5d8ba-default-rtdb.asia-southeast1.firebasedatabase.app/\u0027,\n  cloudUrl: \u0027https://pinchun0314.github.io/longxing-pos/\u0027,\n  printerName: \u0027\u0027,\n  printOffsetXMm: -2,\n  mirrorEnabled: true,\n  peerPrinters: [{ agentId: \u0027manager\u0027, agentName: \u0027經理室印表機\u0027, url: \u0027http://192.168.4.62:3000\u0027 }]\n};\nlet cfg = loadJson(CFG_PATH, DEFAULT_CFG);\nif (!cfg.agentId) cfg.agentId = DEFAULT_CFG.agentId;\nif (!cfg.agentName) cfg.agentName = DEFAULT_CFG.agentName;\nif (!cfg.fbUrl) cfg.fbUrl = DEFAULT_CFG.fbUrl;\nif (!cfg.cloudUrl) cfg.cloudUrl = DEFAULT_CFG.cloudUrl;\nif (cfg.mirrorEnabled === undefined) cfg.mirrorEnabled = DEFAULT_CFG.mirrorEnabled;\nif (!Array.isArray(cfg.peerPrinters)) cfg.peerPrinters = DEFAULT_CFG.peerPrinters;\nlet db = (() =\u003e {\n  const loaded = loadJson(DB_PATH, DEFAULT_DB);\n  return {\n    ...DEFAULT_DB,\n    ...loaded,\n    orders: Array.isArray(loaded.orders) ? loaded.orders : [],\n    deletedOrders: (loaded.deletedOrders \u0026\u0026 typeof loaded.deletedOrders === \u0027object\u0027) ? loaded.deletedOrders : {},\n    poolSplit: (loaded.poolSplit \u0026\u0026 typeof loaded.poolSplit === \u0027object\u0027) ? loaded.poolSplit : {},\n    poolSplitMeta: (loaded.poolSplitMeta \u0026\u0026 typeof loaded.poolSplitMeta === \u0027object\u0027) ? loaded.poolSplitMeta : {},\n    meta: { ...DEFAULT_DB.meta, ...(loaded.meta || {}) },\n    dirty: { ...DEFAULT_DB.dirty, ...(loaded.dirty || {}) }\n  };\n})();\n\nlet fbOnline = false;\nlet fbLastCheckAt = null;\nlet fbLastError = \u0027\u0027;\nlet detectedPrinter = cfg.printerName || \u0027\u0027;\nconst sseClients = new Set();\nconst processedPrintJobs = new Set();\nlet printChain = Promise.resolve();\n\nfunction getLanIps() {\n  const nets = os.networkInterfaces();\n  const ips = [];\n  for (const name of Object.keys(nets)) {\n    for (const net of nets[name] || []) {\n      if (net.family === \u0027IPv4\u0027 \u0026\u0026 !net.internal) {\n        ips.push(net.address);\n      }\n    }\n  }\n  return ips;\n}\n\nfunction getDirtySummary() {\n  const d = db.dirty || {};\n  const parts = [];\n  if (d.orders) parts.push(\u0027訂位訂單\u0027);\n  if (d.menu) parts.push(\u0027菜單／估清\u0027);\n  if (d.poolSplit) parts.push(\u0027水池拆分\u0027);\n  return {\n    hasDirty: parts.length \u003e 0,\n    orders: !!d.orders,\n    menu: !!d.menu,\n    poolSplit: !!d.poolSplit,\n    labels: parts\n  };\n}\n\nfunction buildStatusPayload() {\n  return {\n    ok: true,\n    port: PORT,\n    agentId: cfg.agentId,\n    agentName: cfg.agentName,\n    lanIps: getLanIps().map(ip =\u003e `http://${ip}:${PORT}`),\n    fbUrl: cfg.fbUrl || \u0027\u0027,\n    cloudUrl: cfg.cloudUrl || \u0027\u0027,\n    printerName: cfg.printerName || detectedPrinter || \u0027(Windows 預設印表機)\u0027,\n    supportsCopies: true,\n    peerPrinters: (cfg.peerPrinters || []).map(p =\u003e ({ agentId: p.agentId, agentName: p.agentName || p.agentId, url: p.url })),\n    fbOnline,\n    fbLastCheckAt,\n    fbLastError,\n    fbLastMirrorAt: db.meta.lastMirrorAt || null,\n    lastMergeToFbAt: db.meta.lastMergeToFbAt || null,\n    version: db.version || 1,\n    ordersCount: Array.isArray(db.orders) ? db.orders.length : 0,\n    dirty: getDirtySummary(),\n    clients: sseClients.size,\n    serverTime: new Date().toLocaleTimeString(\u0027zh-TW\u0027, { hour12: false })\n  };\n}\n\nfunction broadcastEvent(eventName, payload) {\n  const msg = `event: ${eventName}\\ndata: ${JSON.stringify(payload)}\\n\\n`;\n  for (const res of sseClients) {\n    try { res.write(msg); } catch (e) { sseClients.delete(res); }\n  }\n}\n\n// ==================== Windows 靜默列印引擎（免彈窗、支援 105mm/110mm 置中與自動分頁） ====================\nfunction findHeadlessBrowser() {\n  const candidates = [\n    \u0027C:\\\\Program Files (x86)\\\\Microsoft\\\\Edge\\\\Application\\\\msedge.exe\u0027,\n    \u0027C:\\\\Program Files\\\\Microsoft\\\\Edge\\\\Application\\\\msedge.exe\u0027,\n    \u0027C:\\\\Program Files\\\\Google\\\\Chrome\\\\Application\\\\chrome.exe\u0027,\n    \u0027C:\\\\Program Files (x86)\\\\Google\\\\Chrome\\\\Application\\\\chrome.exe\u0027\n  ];\n  return candidates.find(p =\u003e fs.existsSync(p)) || \u0027\u0027;\n}\n\nfunction execFileAsync(cmd, args, timeoutMs = 25000) {\n  return new Promise((resolve, reject) =\u003e {\n    execFile(cmd, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) =\u003e {\n      if (err) {\n        err.stdout = stdout;\n        err.stderr = stderr;\n        return reject(err);\n      }\n      resolve({ stdout: String(stdout || \u0027\u0027), stderr: String(stderr || \u0027\u0027) });\n    });\n  });\n}\n\nconst VIRTUAL_PRINTER_RE = /(onenote|microsoft print to pdf|microsoft xps|adobe pdf|fax|send to)/i;\n\nasync function detectWindowsPrinters() {\n  if (process.platform !== \u0027win32\u0027) return { printers: [], defaultPrinter: \u0027\u0027 };\n  try {\n    const ps = `Get-CimInstance Win32_Printer | Select-Object Name, Default, PortName, Local, WorkOffline | ConvertTo-Json -Compress`;\n    const { stdout } = await execFileAsync(\u0027powershell.exe\u0027, [\u0027-NoProfile\u0027, \u0027-ExecutionPolicy\u0027, \u0027Bypass\u0027, \u0027-Command\u0027, ps], 8000);\n    const parsed = JSON.parse(stdout.trim() || \u0027[]\u0027);\n    const arr = (Array.isArray(parsed) ? parsed : [parsed]).filter(Boolean);\n    const winDef = arr.find(p =\u003e p.Default) || null;\n    const isRealLocal = (p) =\u003e p \u0026\u0026 p.Name \u0026\u0026 !p.Name.startsWith(\u0027\\\\\\\\\u0027) \u0026\u0026 !VIRTUAL_PRINTER_RE.test(p.Name);\n    const isUsbPort = (p) =\u003e p \u0026\u0026 /^USB/i.test(String(p.PortName || \u0027\u0027));\n\n    // 智慧優先順序：1. 本機實體預設印表機 → 2. USB 埠實體印表機（自動避開失效的 \\\\網路共用印表機）→ 3. 其他本機實體印表機 → 4. Windows 預設\n    let picked = \u0027\u0027;\n    if (winDef \u0026\u0026 isRealLocal(winDef) \u0026\u0026 !winDef.WorkOffline) {\n      picked = winDef.Name;\n    } else {\n      const usbOnline = arr.find(p =\u003e isRealLocal(p) \u0026\u0026 isUsbPort(p) \u0026\u0026 !p.WorkOffline);\n      const usbAny = arr.find(p =\u003e isRealLocal(p) \u0026\u0026 isUsbPort(p));\n      const localAny = arr.find(p =\u003e isRealLocal(p) \u0026\u0026 !p.WorkOffline) || arr.find(p =\u003e isRealLocal(p));\n      picked = (usbOnline || usbAny || localAny || winDef)?.Name || \u0027\u0027;\n    }\n    if (!cfg.printerName \u0026\u0026 picked) detectedPrinter = picked;\n    return { printers: arr, defaultPrinter: picked || winDef?.Name || \u0027\u0027 };\n  } catch (e) {\n    return { printers: [], defaultPrinter: \u0027\u0027 };\n  }\n}\n\nfunction buildStandaloneReceiptHtml(job) {\n  const widthMm = Number(job.widthMm) === 110 ? 110 : (Number(job.widthMm) || 92);\n  // 內部以 384px 排版確保粗框與大字體絕不撐爆右邊界，列印時再等比精準縮放至實體寬度(92mm / 110mm)置中\n  const pxW = widthMm === 110 ? 416 : 384;\n  return `\u003c!DOCTYPE html\u003e\n\u003chtml lang=\"zh-TW\"\u003e\n\u003chead\u003e\n\u003cmeta charset=\"UTF-8\" /\u003e\n\u003cstyle\u003e\n  * { box-sizing: border-box; }\n  html, body {\n    margin: 0; padding: 0; background: #fff; color: #000;\n    font-family: \"Microsoft JhengHei\", \"Noto Sans TC\", \"PingFang TC\", sans-serif;\n    width: ${pxW}px; overflow-x: hidden;\n  }\n  .receipt-108, .cold-slip {\n    --ps: 1.42;\n    width: ${pxW}px !important; max-width: ${pxW}px !important;\n    background: #fff; color: #000;\n    padding: 8px 6px; box-shadow: none !important; margin: 0 !important;\n    font-family: \"Microsoft JhengHei\", \"Noto Sans TC\", sans-serif;\n    overflow: hidden;\n  }\n  .receipt-108.print-size-sm { --ps: 1.18; }\n  .receipt-108.print-size-md { --ps: 1.34; }\n  .receipt-108.print-size-lg { --ps: 1.42; }\n  .r108-head { text-align: center; border-bottom: 1px solid #000; padding-bottom: 2px; margin-bottom: 3px; }\n  .r108-title { font-size: 12px; font-weight: 800; line-height: 1.15; color: #000; }\n  .r108-info { width: 100%; border-collapse: collapse; margin-bottom: 6px; }\n  .r108-info th, .r108-info td { border: 1.5px solid #000; padding: 4px 5px; vertical-align: middle; color: #000; }\n  .r108-info th { width: 1%; white-space: nowrap; background: #f1f5f9; text-align: center; font-size: calc(17px * var(--ps)); font-weight: 900; padding: 4px 6px; }\n  .r108-info td { font-size: calc(20px * var(--ps)); font-weight: 900; line-height: 1.25; text-align: center; }\n  .r108-info td.r108-info-note { text-align: left; }\n  .r108-datetime { font-size: calc(19.5px * var(--ps)); font-weight: 900; line-height: 1.25; }\n  .r108-customer { font-size: calc(22px * var(--ps)); font-weight: 900; line-height: 1.2; }\n  .r108-table-emph { background: #000 !important; color: #fff !important; padding: 2px 8px; border-radius: 3px; font-size: calc(22px * var(--ps)); font-weight: 900; display: inline-block; margin-right: 4px; }\n  .r108-dishes { width: 100%; border-collapse: collapse; table-layout: auto; margin-bottom: 7px; }\n  .r108-dishes th, .r108-dishes td { border: 1.5px solid #000; padding: 5px 4px; vertical-align: top; color: #000; }\n  .r108-dishes th { background: #f1f5f9; font-weight: 900; font-size: calc(16.5px * var(--ps)); white-space: nowrap; }\n  .r108-dishes .col-name { font-size: calc(20px * var(--ps)); font-weight: 900; line-height: 1.28; word-break: break-word; }\n  .r108-dish-note { font-size: calc(16.5px * var(--ps)); font-weight: 800; line-height: 1.25; margin-top: 2px; }\n  .r108-total-tag { font-size: calc(16.5px * var(--ps)); font-weight: 900; }\n  .r108-dishes .col-tight { width: 1%; white-space: nowrap; text-align: right; padding: 5px 3px; font-size: calc(19px * var(--ps)); font-weight: 900; line-height: 1.28; }\n  .r108-subqty { font-size: calc(15px * var(--ps)); font-weight: 900; }\n  .r108-extra { border: 1.5px solid #000; min-height: 82px; padding: 5px 6px; color: #000; }\n  .r108-extra-title { font-size: calc(17px * var(--ps)); font-weight: 900; margin-bottom: 3px; }\n  .r108-extra-body { font-size: calc(18px * var(--ps)); font-weight: 800; white-space: pre-wrap; line-height: 1.3; }\n  .cold-slip-head { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1.5px solid #000; padding-bottom: 2px; margin-bottom: 4px; font-weight: 800; font-size: 13px; }\n  .cold-slip-page-tag { font-size: 12px; font-weight: 800; }\n  .cold-cust-card { margin-bottom: 8px; }\n  .cold-cust-table { width: 100%; border-collapse: collapse; border: 2px solid #000; color: #000; }\n  .cold-cust-table th, .cold-cust-table td { border: 1.5px solid #000; padding: 5px 6px; vertical-align: middle; line-height: 1.28; }\n  .cold-cust-table th { background: #f1f5f9; font-size: 17px; font-weight: 900; text-align: center; white-space: nowrap; width: 1%; }\n  .cold-cust-table td.cold-val-name { font-size: 20px; font-weight: 900; }\n  .cold-cust-table td.cold-val-meta { font-size: 17.5px; font-weight: 900; }\n  .cold-cust-table td.cold-val-dish { font-size: 18.5px; font-weight: 900; word-break: break-word; }\n  .cold-cust-table td.cold-val-qty { font-size: 18px; font-weight: 900; text-align: right; white-space: nowrap; width: 1%; }\n  .cold-dish-note { font-size: 15px; font-weight: 800; margin-top: 2px; }\n\u003c/style\u003e\n\u003c/head\u003e\n\u003cbody\u003e${job.html || \u0027\u0027}\u003c/body\u003e\n\u003c/html\u003e`;\n}\n\nasync function printHtmlSilently(job) {\n  if (process.platform !== \u0027win32\u0027) {\n    throw new Error(\u0027靜默列印僅支援 Windows 櫃檯電腦\u0027);\n  }\n  const browser = findHeadlessBrowser();\n  if (!browser) throw new Error(\u0027找不到 Edge 或 Chrome 瀏覽器，無法繪製出單\u0027);\n\n  fs.mkdirSync(PRINT_TMP_DIR, { recursive: true });\n  const jobId = String(job.id || `job_${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, \u0027\u0027);\n  const htmlPath = path.join(PRINT_TMP_DIR, `${jobId}.html`);\n  const pngPath = path.join(PRINT_TMP_DIR, `${jobId}.png`);\n  const profileDir = path.join(PRINT_TMP_DIR, \u0027headless_profile\u0027);\n\n  const widthMm = Number(job.widthMm) === 110 ? 110 : (Number(job.widthMm) || 92);\n  const pxW = widthMm === 110 ? 416 : 384;\n  fs.writeFileSync(htmlPath, buildStandaloneReceiptHtml(job), \u0027utf8\u0027);\n\n  try {\n    // 1. 以 3 倍解析度（約 288 DPI）繪製清晰出單圖檔\n    await execFileAsync(browser, [\n      \u0027--headless=new\u0027,\n      \u0027--disable-gpu\u0027,\n      \u0027--no-sandbox\u0027,\n      \u0027--hide-scrollbars\u0027,\n      `--user-data-dir=${profileDir}`,\n      `--window-size=${pxW},4200`,\n      \u0027--force-device-scale-factor=3\u0027,\n      `--screenshot=${pngPath}`,\n      \u0027file:///\u0027 + htmlPath.replace(/\\\\/g, \u0027/\u0027)\n    ], 20000);\n\n    if (!fs.existsSync(pngPath)) throw new Error(\u0027出單圖檔繪製失敗\u0027);\n\n    // 2. 透過 Windows 內建 .NET PrintDocument 裁切實際高度、水平置中並自動跨頁列印至目標印表機\n    const targetPrinter = (job.printerName || cfg.printerName || detectedPrinter || \u0027\u0027).trim();\n    const targetWidthHundredthIn = (widthMm / 25.4 * 100).toFixed(2);\n    const offsetXMm = Number.isFinite(Number(job.offsetXMm)) ? Number(job.offsetXMm) : (Number.isFinite(Number(cfg.printOffsetXMm)) ? Number(cfg.printOffsetXMm) : -2);\n    const offsetXHundredthIn = (offsetXMm / 25.4 * 100).toFixed(2);\n    const escPs = (s) =\u003e String(s || \u0027\u0027).replace(/\u0027/g, \"\u0027\u0027\");\n    const dryRunPdf = job.dryRunPdfPath ? escPs(job.dryRunPdfPath) : \u0027\u0027;\n    const copies = dryRunPdf ? 1 : Math.max(1, Math.min(20, Math.round(Number(job.copies) || 1)));\n\n    const psScript = `\nAdd-Type -AssemblyName System.Drawing\n$src = [System.Drawing.Bitmap]::FromFile(\u0027${escPs(pngPath)}\u0027)\ntry {\n  $w = $src.Width\n  $h = $src.Height\n  $lastY = 40\n  for ($y = $h - 1; $y -ge 0; $y -= 4) {\n    $found = $false\n    for ($x = 0; $x -lt $w; $x += 8) {\n      $c = $src.GetPixel($x, $y)\n      if ($c.R -lt 250 -or $c.G -lt 250 -or $c.B -lt 250) { $found = $true; break }\n    }\n    if ($found) { $lastY = [Math]::Min($h, $y + 36); break }\n  }\n  $cropped = $src.Clone([System.Drawing.Rectangle]::new(0, 0, $w, $lastY), $src.PixelFormat)\n  $pd = New-Object System.Drawing.Printing.PrintDocument\n  $pd.DocumentName = \u0027龍星餐廳出單\u0027\n  $pd.PrintController = New-Object System.Drawing.Printing.StandardPrintController\n  ${dryRunPdf ? `\n  $pd.PrinterSettings.PrinterName = \u0027Microsoft Print to PDF\u0027\n  $pd.PrinterSettings.PrintToFile = $true\n  $pd.PrinterSettings.PrintFileName = \u0027${dryRunPdf}\u0027\n  ` : (targetPrinter ? `$pd.PrinterSettings.PrinterName = \u0027${escPs(targetPrinter)}\u0027` : \u0027\u0027)}\n  if (-not $pd.PrinterSettings.IsValid) {\n    throw \"找不到印表機：$($pd.PrinterSettings.PrinterName)\"\n  }\n  $usedPrinter = $pd.PrinterSettings.PrinterName\n  $targetW = [double]${targetWidthHundredthIn}\n  $offsetX = [double]${offsetXHundredthIn}\n  $scale = $targetW / $cropped.Width\n  $script:yOff = 0\n\n  $pd.add_PrintPage({\n    param($sender, $ev)\n    $ev.Graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic\n    $pageW = $ev.PageBounds.Width\n    $pageH = $ev.PageBounds.Height\n    $marginY = 39.4\n    $availH = [Math]::Max(100, $pageH - ($marginY * 2))\n    $slicePx = [int][Math]::Floor($availH / $scale)\n    $remainPx = $cropped.Height - $script:yOff\n    $drawPx = [Math]::Min($slicePx, $remainPx)\n    $drawH = $drawPx * $scale\n    $drawX = [Math]::Max(0, (($pageW - $targetW) / 2.0) + $offsetX)\n\n    $srcRect = [System.Drawing.RectangleF]::new(0, $script:yOff, $cropped.Width, $drawPx)\n    $dstRect = [System.Drawing.RectangleF]::new($drawX, $marginY, $targetW, $drawH)\n    $ev.Graphics.DrawImage($cropped, $dstRect, $srcRect, [System.Drawing.GraphicsUnit]::Pixel)\n\n    $script:yOff += $drawPx\n    $ev.HasMorePages = ($script:yOff -lt $cropped.Height)\n  })\n  for ($copyIdx = 1; $copyIdx -le ${copies}; $copyIdx++) {\n    $script:yOff = 0\n    $pd.Print()\n  }\n  $cropped.Dispose()\n  Write-Output (\"PRINTED_OK:\" + $usedPrinter)\n} finally {\n  $src.Dispose()\n}\n`;\n    const { stdout } = await execFileAsync(\u0027powershell.exe\u0027, [\u0027-NoProfile\u0027, \u0027-ExecutionPolicy\u0027, \u0027Bypass\u0027, \u0027-Command\u0027, psScript], 30000 + copies * 5000);\n    const m = stdout.match(/PRINTED_OK:(.*)/);\n    const usedPrinter = m ? m[1].trim() : (targetPrinter || \u0027預設印表機\u0027);\n    console.log(`[遠端列印成功] ${job.title || jobId} × ${copies}張 → ${usedPrinter} (${widthMm}mm 置中)`);\n    return { ok: true, printer: usedPrinter, copies, printedAt: new Date().toLocaleTimeString(\u0027zh-TW\u0027, { hour12: false }) };\n  } finally {\n    try { fs.unlinkSync(htmlPath); } catch (e) {}\n    try { fs.unlinkSync(pngPath); } catch (e) {}\n  }\n}\n\nfunction enqueuePrintJob(job) {\n  const run = printChain.then(() =\u003e printHtmlSilently(job));\n  printChain = run.catch(() =\u003e {});\n  return run;\n}\n\nfunction forwardPrintToPeer(peerUrl, job) {\n  return new Promise((resolve, reject) =\u003e {\n    let u;\n    try { u = new URL(\u0027/api/print-job\u0027, peerUrl); } catch (e) { return reject(new Error(\u0027第二台主機網址格式無效\u0027)); }\n    const payload = JSON.stringify({ ...job, targetAgentId: \u0027\u0027 });\n    const mod = u.protocol === \u0027https:\u0027 ? https : http;\n    const req = mod.request({\n      hostname: u.hostname,\n      port: u.port || (u.protocol === \u0027https:\u0027 ? 443 : 80),\n      path: u.pathname,\n      method: \u0027POST\u0027,\n      headers: { \u0027Content-Type\u0027: \u0027application/json\u0027, \u0027Content-Length\u0027: Buffer.byteLength(payload) }\n    }, (res) =\u003e {\n      let raw = \u0027\u0027;\n      res.setEncoding(\u0027utf8\u0027);\n      res.on(\u0027data\u0027, c =\u003e raw += c);\n      res.on(\u0027end\u0027, () =\u003e {\n        try {\n          const j = JSON.parse(raw || \u0027{}\u0027);\n          if (res.statusCode \u003e= 200 \u0026\u0026 res.statusCode \u003c 300 \u0026\u0026 j.ok) return resolve(j);\n          reject(new Error(j.error || `遠端主機 HTTP ${res.statusCode}`));\n        } catch (e) {\n          reject(new Error(`遠端主機回應異常 (${res.statusCode})`));\n        }\n      });\n    });\n    req.setTimeout(25000, () =\u003e req.destroy(new Error(\u0027轉發至另一台主機逾時\u0027)));\n    req.on(\u0027error\u0027, reject);\n    req.write(payload);\n    req.end();\n  });\n}\n\n// ==================== 合併演算法（與前端共用規則） ====================\nfunction pruneDeleted(delMap) {\n  const out = {};\n  const cutoff = Date.now() - 30 * 24 * 3600 * 1000;\n  for (const [id, ts] of Object.entries(delMap || {})) {\n    const n = Number(ts || 0);\n    if (n \u003e= cutoff) out[id] = n;\n  }\n  return out;\n}\n\nfunction mergeOrdersData(baseOrders, baseDeleted, incomingOrders, incomingDeleted) {\n  const del = pruneDeleted({ ...(baseDeleted || {}) });\n  for (const [id, ts] of Object.entries(incomingDeleted || {})) {\n    del[id] = Math.max(Number(del[id] || 0), Number(ts || 0));\n  }\n  const map = new Map();\n  for (const o of (baseOrders || [])) {\n    if (!o || !o.id) continue;\n    map.set(o.id, o);\n  }\n  for (const o of (incomingOrders || [])) {\n    if (!o || !o.id) continue;\n    const prev = map.get(o.id);\n    if (!prev) {\n      map.set(o.id, o);\n    } else {\n      const prevTs = Number(prev.updatedAt || 0);\n      const nextTs = Number(o.updatedAt || 0);\n      if (nextTs \u003e= prevTs) map.set(o.id, o);\n    }\n  }\n  const merged = [];\n  for (const [id, o] of map.entries()) {\n    const delTs = Number(del[id] || 0);\n    const ordTs = Number(o.updatedAt || 0);\n    if (delTs \u003e 0 \u0026\u0026 delTs \u003e= ordTs) continue;\n    merged.push(o);\n  }\n  return { orders: merged, deletedOrders: del };\n}\n\nfunction mergeMenuData(baseMenu, incomingMenu) {\n  if (!incomingMenu || !Array.isArray(incomingMenu.menu)) return baseMenu;\n  if (!baseMenu || !Array.isArray(baseMenu.menu)) return incomingMenu;\n  const baseDishMap = new Map(baseMenu.menu.map(d =\u003e [d.id, d]));\n  const mergedDishes = incomingMenu.menu.map(d =\u003e {\n    const prev = baseDishMap.get(d.id);\n    if (!prev) return d;\n    const prevAvTs = Number(prev.availUpdatedAt || 0);\n    const nextAvTs = Number(d.availUpdatedAt || 0);\n    if (prevAvTs \u003e nextAvTs) {\n      return { ...d, available: prev.available, availUpdatedAt: prevAvTs };\n    }\n    return d;\n  });\n  return {\n    ...incomingMenu,\n    menu: mergedDishes,\n    categories: Array.isArray(incomingMenu.categories) ? incomingMenu.categories : baseMenu.categories,\n    platterPlates: Array.isArray(incomingMenu.platterPlates) \u0026\u0026 incomingMenu.platterPlates.length\n      ? incomingMenu.platterPlates\n      : (baseMenu.platterPlates || [])\n  };\n}\n\nfunction mergePoolSplitData(baseMap, baseMeta, incMap, incMeta) {\n  const outMap = { ...(baseMap || {}) };\n  const outMeta = { ...(baseMeta || {}) };\n  const keys = new Set([...Object.keys(outMap), ...Object.keys(incMap || {})]);\n  for (const k of keys) {\n    const bTs = Number(outMeta[k] || 0);\n    const iTs = Number((incMeta || {})[k] || 0);\n    if (Object.prototype.hasOwnProperty.call(incMap || {}, k)) {\n      if (!Object.prototype.hasOwnProperty.call(outMap, k) || iTs \u003e= bTs) {\n        outMap[k] = !!incMap[k];\n        outMeta[k] = Math.max(bTs, iTs);\n      }\n    }\n  }\n  return { poolSplit: outMap, poolSplitMeta: outMeta };\n}\n\n// ==================== Firebase HTTPS 工具 ====================\nfunction normalizeFbBase(url) {\n  return String(url || \u0027\u0027).trim().replace(/\\/+$/, \u0027\u0027);\n}\n\nfunction fbPathRequest(method, relPath, bodyObj = null, timeoutMs = 8000) {\n  return new Promise((resolve, reject) =\u003e {\n    const base = normalizeFbBase(cfg.fbUrl);\n    if (!base) return reject(new Error(\u0027尚未設定 Firebase URL\u0027));\n    const fullUrl = `${base}/longxing_pos/${relPath}.json`;\n    let u;\n    try { u = new URL(fullUrl); } catch (e) { return reject(new Error(\u0027Firebase URL 格式無效\u0027)); }\n    const mod = u.protocol === \u0027http:\u0027 ? http : https;\n    const payload = bodyObj !== null ? JSON.stringify(bodyObj) : null;\n    const req = mod.request({\n      hostname: u.hostname,\n      port: u.port || (u.protocol === \u0027http:\u0027 ? 80 : 443),\n      path: u.pathname + u.search,\n      method,\n      headers: payload ? {\n        \u0027Content-Type\u0027: \u0027application/json\u0027,\n        \u0027Content-Length\u0027: Buffer.byteLength(payload)\n      } : {}\n    }, (res) =\u003e {\n      let raw = \u0027\u0027;\n      res.setEncoding(\u0027utf8\u0027);\n      res.on(\u0027data\u0027, chunk =\u003e raw += chunk);\n      res.on(\u0027end\u0027, () =\u003e {\n        if (res.statusCode \u003e= 200 \u0026\u0026 res.statusCode \u003c 300) {\n          try { resolve(raw ? JSON.parse(raw) : null); }\n          catch (e) { resolve(null); }\n        } else {\n          reject(new Error(`Firebase HTTP ${res.statusCode}: ${raw.slice(0, 100)}`));\n        }\n      });\n    });\n    req.setTimeout(timeoutMs, () =\u003e {\n      req.destroy(new Error(\u0027連線逾時\u0027));\n    });\n    req.on(\u0027error\u0027, reject);\n    if (payload) req.write(payload);\n    req.end();\n  });\n}\n\nfunction fbRequest(method, key, bodyObj = null, timeoutMs = 8000) {\n  return fbPathRequest(method, encodeURIComponent(key), bodyObj, timeoutMs);\n}\n\n// ==================== Firebase 雲端列印佇列輪詢（每 3 秒檢查） ====================\nlet fbPrintBusy = false;\nasync function pollFirebasePrintQueue() {\n  if (fbPrintBusy || !normalizeFbBase(cfg.fbUrl)) return;\n  fbPrintBusy = true;\n  try {\n    const queue = await fbRequest(\u0027GET\u0027, \u0027printQueue\u0027, null, 5000);\n    if (!queue || typeof queue !== \u0027object\u0027) return;\n    const now = Date.now();\n    for (const [id, job] of Object.entries(queue)) {\n      if (!job || typeof job !== \u0027object\u0027) continue;\n      const age = now - Number(job.createdAt || 0);\n      // 超過 1 小時的舊紀錄自動清理，保持雲端乾淨\n      if (age \u003e 3600 * 1000) {\n        fbPathRequest(\u0027DELETE\u0027, `printQueue/${encodeURIComponent(id)}`).catch(() =\u003e {});\n        continue;\n      }\n      if (job.status !== \u0027pending\u0027 || processedPrintJobs.has(id)) continue;\n      // 僅認領指定給本機 agentId（或舊版未指定且本機為 counter / 啟用鏡像的主機）的列印單\n      const targetId = String(job.targetAgentId || \u0027\u0027).trim();\n      if (targetId) {\n        if (targetId !== cfg.agentId) continue;\n      } else if (cfg.agentId !== \u0027counter\u0027 \u0026\u0026 !cfg.mirrorEnabled) {\n        continue;\n      }\n      // 超過 10 分鐘未印的過期佇列避免誤印舊單\n      if (age \u003e 10 * 60 * 1000) {\n        fbPathRequest(\u0027PATCH\u0027, `printQueue/${encodeURIComponent(id)}`, { status: \u0027expired\u0027 }).catch(() =\u003e {});\n        continue;\n      }\n\n      processedPrintJobs.add(id);\n      console.log(`[收到雲端遠端出單][${cfg.agentName}] ${job.title || id} (${job.widthMm || 92}mm)`);\n      await fbPathRequest(\u0027PATCH\u0027, `printQueue/${encodeURIComponent(id)}`, {\n        status: \u0027printing\u0027,\n        agentId: cfg.agentId,\n        agentName: cfg.agentName,\n        startedAt: Date.now()\n      }).catch(() =\u003e {});\n\n      try {\n        const res = await enqueuePrintJob({ ...job, id });\n        await fbPathRequest(\u0027PATCH\u0027, `printQueue/${encodeURIComponent(id)}`, {\n          status: \u0027done\u0027,\n          agentId: cfg.agentId,\n          agentName: cfg.agentName,\n          printer: res.printer,\n          printedAt: res.printedAt,\n          doneAt: Date.now()\n        }).catch(() =\u003e {});\n      } catch (err) {\n        console.error(`[遠端列印失敗][${cfg.agentName}] ${id}:`, err.message);\n        await fbPathRequest(\u0027PATCH\u0027, `printQueue/${encodeURIComponent(id)}`, {\n          status: \u0027error\u0027,\n          agentId: cfg.agentId,\n          agentName: cfg.agentName,\n          error: err.message || String(err),\n          doneAt: Date.now()\n        }).catch(() =\u003e {});\n      }\n    }\n  } catch (e) {\n    // 斷網期間靜默跳過，由區網 /api/print-job 接手\n  } finally {\n    fbPrintBusy = false;\n  }\n}\n\nasync function sendPrinterHeartbeat() {\n  if (!normalizeFbBase(cfg.fbUrl)) return;\n  const payload = {\n    agentId: cfg.agentId,\n    agentName: cfg.agentName || cfg.agentId,\n    onlineAt: Date.now(),\n    printerName: cfg.printerName || detectedPrinter || \u0027Windows 預設印表機\u0027,\n    supportsCopies: true,\n    lanIps: getLanIps().map(ip =\u003e `http://${ip}:${PORT}`)\n  };\n  try {\n    await fbPathRequest(\u0027PUT\u0027, `printerAgents/${encodeURIComponent(cfg.agentId)}`, payload, 5000);\n    if (cfg.mirrorEnabled || cfg.agentId === \u0027counter\u0027) {\n      await fbRequest(\u0027PUT\u0027, \u0027printerAgent\u0027, payload, 5000).catch(() =\u003e {});\n    }\n  } catch (e) {}\n}\n\nasync function fetchFirebaseAll() {\n  const [orders, deletedOrders, menu, poolSplitObj] = await Promise.all([\n    fbRequest(\u0027GET\u0027, \u0027orders\u0027),\n    fbRequest(\u0027GET\u0027, \u0027deletedOrders\u0027).catch(() =\u003e null),\n    fbRequest(\u0027GET\u0027, \u0027menu\u0027),\n    fbRequest(\u0027GET\u0027, \u0027poolSplit\u0027).catch(() =\u003e null)\n  ]);\n  return {\n    orders: Array.isArray(orders) ? orders : [],\n    deletedOrders: (deletedOrders \u0026\u0026 typeof deletedOrders === \u0027object\u0027) ? deletedOrders : {},\n    menu: (menu \u0026\u0026 typeof menu === \u0027object\u0027) ? menu : null,\n    poolSplit: (poolSplitObj \u0026\u0026 typeof poolSplitObj === \u0027object\u0027 \u0026\u0026 poolSplitObj.map) ? poolSplitObj.map : (poolSplitObj \u0026\u0026 typeof poolSplitObj === \u0027object\u0027 \u0026\u0026 !Array.isArray(poolSplitObj) ? poolSplitObj : {}),\n    poolSplitMeta: (poolSplitObj \u0026\u0026 typeof poolSplitObj === \u0027object\u0027 \u0026\u0026 poolSplitObj.meta) ? poolSplitObj.meta : {}\n  };\n}\n\nlet mirrorBusy = false;\nasync function checkAndMirrorFirebase(forcePull = false) {\n  if (mirrorBusy || !normalizeFbBase(cfg.fbUrl)) return;\n  mirrorBusy = true;\n  const prevOnline = fbOnline;\n  try {\n    const dirty = getDirtySummary();\n    if (dirty.hasDirty \u0026\u0026 !forcePull) {\n      await fbRequest(\u0027GET\u0027, \u0027orders\u0027, null, 5000);\n      fbOnline = true;\n      fbLastError = \u0027\u0027;\n      fbLastCheckAt = new Date().toLocaleTimeString(\u0027zh-TW\u0027, { hour12: false });\n      if (!prevOnline) {\n        console.log(`[外網恢復] 偵測到 Firebase 可連線，等待人工確認合併回傳`);\n        broadcastEvent(\u0027status\u0027, buildStatusPayload());\n      }\n    } else {\n      const remote = await fetchFirebaseAll();\n      fbOnline = true;\n      fbLastError = \u0027\u0027;\n      fbLastCheckAt = new Date().toLocaleTimeString(\u0027zh-TW\u0027, { hour12: false });\n\n      const prevStr = JSON.stringify({ o: db.orders, d: db.deletedOrders, m: db.menu, p: db.poolSplit });\n      if (remote.orders.length \u003e 0 || db.orders.length === 0) {\n        db.orders = remote.orders;\n      }\n      db.deletedOrders = pruneDeleted(remote.deletedOrders);\n      if (remote.menu \u0026\u0026 Array.isArray(remote.menu.menu)) {\n        db.menu = remote.menu;\n      }\n      if (remote.poolSplit \u0026\u0026 typeof remote.poolSplit === \u0027object\u0027) {\n        db.poolSplit = remote.poolSplit;\n        db.poolSplitMeta = remote.poolSplitMeta || {};\n      }\n      db.meta.lastMirrorAt = fbLastCheckAt;\n      const nextStr = JSON.stringify({ o: db.orders, d: db.deletedOrders, m: db.menu, p: db.poolSplit });\n      if (prevStr !== nextStr) {\n        db.version = (db.version || 1) + 1;\n        saveJsonAtomic(DB_PATH, db);\n        broadcastEvent(\u0027update\u0027, { version: db.version, source: \u0027firebase-mirror\u0027, status: buildStatusPayload() });\n      } else {\n        saveJsonAtomic(DB_PATH, db);\n        if (!prevOnline) broadcastEvent(\u0027status\u0027, buildStatusPayload());\n      }\n    }\n    sendPrinterHeartbeat();\n  } catch (e) {\n    fbOnline = false;\n    fbLastError = e.message || String(e);\n    fbLastCheckAt = new Date().toLocaleTimeString(\u0027zh-TW\u0027, { hour12: false });\n    if (prevOnline) {\n      console.log(`[外網斷線] Firebase 無法連線 (${fbLastError})，區網主機持續待命`);\n      broadcastEvent(\u0027status\u0027, buildStatusPayload());\n    }\n  } finally {\n    mirrorBusy = false;\n  }\n}\n\nfunction orderSummary(o) {\n  return {\n    id: o.id,\n    date: o.date || \u0027\u0027,\n    time: o.time || \u0027\u0027,\n    name: o.name || \u0027(未命名)\u0027,\n    tablesCount: Number(o.tablesCount || 1),\n    tables: Array.isArray(o.tables) ? o.tables : [],\n    itemsCount: Array.isArray(o.items) ? o.items.length : 0,\n    updatedAt: Number(o.updatedAt || 0)\n  };\n}\n\nfunction orderCoreEqual(a, b) {\n  const strip = (o) =\u003e {\n    const c = { ...o };\n    delete c.updatedAt;\n    return JSON.stringify(c);\n  };\n  return strip(a) === strip(b);\n}\n\nasync function computeMergePreview() {\n  const remote = await fetchFirebaseAll();\n  const fbMap = new Map(remote.orders.map(o =\u003e [o.id, o]));\n  const lanMap = new Map((db.orders || []).map(o =\u003e [o.id, o]));\n  const lanDel = db.deletedOrders || {};\n  const fbDel = remote.deletedOrders || {};\n\n  const onlyInLan = [];\n  const onlyInFb = [];\n  const updatedInLan = [];\n  const updatedInFb = [];\n  const deletedInLan = [];\n  const conflicts = [];\n\n  for (const [id, lanO] of lanMap.entries()) {\n    const fbO = fbMap.get(id);\n    if (!fbO) {\n      const fbDelTs = Number(fbDel[id] || 0);\n      if (fbDelTs \u003e Number(lanO.updatedAt || 0)) {\n        conflicts.push({ id, lan: orderSummary(lanO), fb: null, reason: \u0027雲端已刪除，但區網有更新\u0027 });\n      } else {\n        onlyInLan.push(orderSummary(lanO));\n      }\n    } else if (!orderCoreEqual(lanO, fbO)) {\n      const lTs = Number(lanO.updatedAt || 0);\n      const fTs = Number(fbO.updatedAt || 0);\n      if (lTs \u003e fTs) {\n        updatedInLan.push({ id, lan: orderSummary(lanO), fb: orderSummary(fbO) });\n      } else if (fTs \u003e lTs) {\n        updatedInFb.push({ id, lan: orderSummary(lanO), fb: orderSummary(fbO) });\n      } else {\n        conflicts.push({ id, lan: orderSummary(lanO), fb: orderSummary(fbO), reason: \u0027兩邊內容不同（無較新時間戳）\u0027 });\n      }\n    }\n  }\n\n  for (const [id, fbO] of fbMap.entries()) {\n    if (!lanMap.has(id)) {\n      const lanDelTs = Number(lanDel[id] || 0);\n      if (lanDelTs \u003e 0 \u0026\u0026 lanDelTs \u003e= Number(fbO.updatedAt || 0)) {\n        deletedInLan.push(orderSummary(fbO));\n      } else {\n        onlyInFb.push(orderSummary(fbO));\n      }\n    }\n  }\n\n  return {\n    ok: true,\n    fbCount: remote.orders.length,\n    lanCount: db.orders.length,\n    onlyInLan,\n    onlyInFb,\n    updatedInLan,\n    updatedInFb,\n    deletedInLan,\n    conflicts,\n    dirty: getDirtySummary(),\n    remote\n  };\n}\n\nfunction ensureBackupDir() {\n  if (!fs.existsSync(BACKUP_DIR)) fs.mkdirSync(BACKUP_DIR, { recursive: true });\n}\n\nasync function executeMergeToFirebase(options = {}) {\n  const preview = await computeMergePreview();\n  const remote = preview.remote;\n\n  ensureBackupDir();\n  const stamp = new Date().toISOString().replace(/[:.]/g, \u0027-\u0027).slice(0, 19);\n  const fbBackupPath = path.join(BACKUP_DIR, `fb_before_merge_${stamp}.json`);\n  const lanBackupPath = path.join(BACKUP_DIR, `lan_before_merge_${stamp}.json`);\n  saveJsonAtomic(fbBackupPath, remote);\n  saveJsonAtomic(lanBackupPath, db);\n\n  const choices = options.choices || {};\n  const mergedResult = mergeOrdersData(remote.orders, remote.deletedOrders, db.orders, db.deletedOrders);\n\n  const fbMap = new Map(remote.orders.map(o =\u003e [o.id, o]));\n  const lanMap = new Map((db.orders || []).map(o =\u003e [o.id, o]));\n  const finalMap = new Map(mergedResult.orders.map(o =\u003e [o.id, o]));\n  for (const [id, pick] of Object.entries(choices)) {\n    if (pick === \u0027lan\u0027 \u0026\u0026 lanMap.has(id)) {\n      finalMap.set(id, { ...lanMap.get(id), updatedAt: Date.now() });\n      delete mergedResult.deletedOrders[id];\n    } else if (pick === \u0027fb\u0027) {\n      if (fbMap.has(id)) {\n        finalMap.set(id, fbMap.get(id));\n        delete mergedResult.deletedOrders[id];\n      } else {\n        finalMap.delete(id);\n      }\n    }\n  }\n  const finalOrders = Array.from(finalMap.values());\n  const finalDeleted = pruneDeleted(mergedResult.deletedOrders);\n  const finalPool = mergePoolSplitData(remote.poolSplit, remote.poolSplitMeta, db.poolSplit, db.poolSplitMeta);\n\n  const pushMenu = options.pushMenu !== undefined ? !!options.pushMenu : !!db.dirty.menu;\n  let finalMenu = remote.menu || db.menu;\n  if (pushMenu \u0026\u0026 db.menu) {\n    finalMenu = mergeMenuData(remote.menu, db.menu);\n  }\n\n  await fbRequest(\u0027PUT\u0027, \u0027orders\u0027, finalOrders);\n  await fbRequest(\u0027PUT\u0027, \u0027deletedOrders\u0027, finalDeleted);\n  await fbRequest(\u0027PUT\u0027, \u0027poolSplit\u0027, { map: finalPool.poolSplit, meta: finalPool.poolSplitMeta });\n  if (pushMenu \u0026\u0026 finalMenu) {\n    await fbRequest(\u0027PUT\u0027, \u0027menu\u0027, finalMenu);\n  }\n\n  db.orders = finalOrders;\n  db.deletedOrders = finalDeleted;\n  db.poolSplit = finalPool.poolSplit;\n  db.poolSplitMeta = finalPool.poolSplitMeta;\n  if (finalMenu) db.menu = finalMenu;\n  db.dirty = { orders: false, menu: false, poolSplit: false };\n  db.meta.lastMergeToFbAt = new Date().toLocaleTimeString(\u0027zh-TW\u0027, { hour12: false });\n  db.meta.lastMirrorAt = db.meta.lastMergeToFbAt;\n  db.version = (db.version || 1) + 1;\n  saveJsonAtomic(DB_PATH, db);\n\n  broadcastEvent(\u0027update\u0027, { version: db.version, source: \u0027merge-complete\u0027, status: buildStatusPayload() });\n\n  return {\n    ok: true,\n    totalOrders: finalOrders.length,\n    preservedFromFb: preview.onlyInFb.length,\n    addedFromLan: preview.onlyInLan.length,\n    pushedMenu: pushMenu,\n    backupFiles: [path.basename(fbBackupPath), path.basename(lanBackupPath)]\n  };\n}\n\n// ==================== HTTP 請求處理 ====================\nfunction readBody(req) {\n  return new Promise((resolve, reject) =\u003e {\n    let raw = \u0027\u0027;\n    req.on(\u0027data\u0027, chunk =\u003e {\n      raw += chunk;\n      if (raw.length \u003e 25 * 1024 * 1024) reject(new Error(\u0027Payload too large\u0027));\n    });\n    req.on(\u0027end\u0027, () =\u003e resolve(raw));\n    req.on(\u0027error\u0027, reject);\n  });\n}\n\nfunction sendJson(res, status, obj) {\n  res.writeHead(status, {\n    \u0027Content-Type\u0027: \u0027application/json; charset=utf-8\u0027,\n    \u0027Cache-Control\u0027: \u0027no-store\u0027\n  });\n  res.end(JSON.stringify(obj));\n}\n\nconst server = http.createServer(async (req, res) =\u003e {\n  res.setHeader(\u0027Access-Control-Allow-Origin\u0027, \u0027*\u0027);\n  res.setHeader(\u0027Access-Control-Allow-Methods\u0027, \u0027GET,POST,PUT,OPTIONS\u0027);\n  res.setHeader(\u0027Access-Control-Allow-Headers\u0027, \u0027Content-Type\u0027);\n  if (req.method === \u0027OPTIONS\u0027) { res.writeHead(204); return res.end(); }\n\n  const urlObj = new URL(req.url, `http://${req.headers.host || \u0027localhost\u0027}`);\n  const pathname = urlObj.pathname;\n\n  // 1. 提供主網頁（支援 iOS Safari 同源開啟，徹底避開 HTTPS→HTTP 封鎖）\n  if (pathname === \u0027/\u0027 || pathname === \u0027/index.html\u0027) {\n    const candidates = [\u0027index.html\u0027, \u0027longxing_pos.html\u0027];\n    const found = candidates.map(n =\u003e path.join(__dirname, n)).find(p =\u003e fs.existsSync(p));\n    if (found) {\n      res.writeHead(200, {\n        \u0027Content-Type\u0027: \u0027text/html; charset=utf-8\u0027,\n        \u0027Cache-Control\u0027: \u0027no-store\u0027\n      });\n      return res.end(fs.readFileSync(found));\n    }\n    res.writeHead(404, { \u0027Content-Type\u0027: \u0027text/plain; charset=utf-8\u0027 });\n    return res.end(\u0027找不到 index.html，請將 index.html 放在與 server.js 相同的資料夾中。\u0027);\n  }\n\n  // 2. SSE 即時推送頻道\n  if (pathname === \u0027/api/events\u0027) {\n    res.writeHead(200, {\n      \u0027Content-Type\u0027: \u0027text/event-stream; charset=utf-8\u0027,\n      \u0027Cache-Control\u0027: \u0027no-cache, no-transform\u0027,\n      \u0027Connection\u0027: \u0027keep-alive\u0027\n    });\n    res.write(`event: status\\ndata: ${JSON.stringify(buildStatusPayload())}\\n\\n`);\n    sseClients.add(res);\n    const keepAlive = setInterval(() =\u003e {\n      try { res.write(\u0027: ping\\n\\n\u0027); } catch (e) { clearInterval(keepAlive); sseClients.delete(res); }\n    }, 20000);\n    req.on(\u0027close\u0027, () =\u003e {\n      clearInterval(keepAlive);\n      sseClients.delete(res);\n    });\n    return;\n  }\n\n  // 3. 狀態與印表機清單\n  if (pathname === \u0027/api/status\u0027 \u0026\u0026 req.method === \u0027GET\u0027) {\n    return sendJson(res, 200, buildStatusPayload());\n  }\n  if (pathname === \u0027/api/printers\u0027 \u0026\u0026 req.method === \u0027GET\u0027) {\n    const info = await detectWindowsPrinters();\n    return sendJson(res, 200, { ok: true, ...info, selected: cfg.printerName || info.defaultPrinter });\n  }\n\n  // 4. 區網直接遠端列印（支援本機印表機、轉發至第 2 台區網主機，或兩台同時印！）\n  if (pathname === \u0027/api/print-job\u0027 \u0026\u0026 req.method === \u0027POST\u0027) {\n    try {\n      const job = JSON.parse(await readBody(req) || \u0027{}\u0027);\n      if (!job.html) return sendJson(res, 400, { ok: false, error: \u0027缺少列印內容\u0027 });\n      const targetId = String(job.targetAgentId || \u0027\u0027).trim();\n      if (targetId \u0026\u0026 targetId !== cfg.agentId \u0026\u0026 targetId !== \u0027__all__\u0027) {\n        const peer = (cfg.peerPrinters || []).find(p =\u003e p.agentId === targetId \u0026\u0026 p.url);\n        if (!peer) return sendJson(res, 404, { ok: false, error: `找不到指定區網印表機：${targetId}` });\n        const r = await forwardPrintToPeer(peer.url, job);\n        return sendJson(res, 200, { ...r, agentName: peer.agentName || peer.agentId });\n      }\n      if (targetId === \u0027__all__\u0027) {\n        const tasks = [\n          enqueuePrintJob({ ...job, id: job.id || `lan_${Date.now()}` }).then(r =\u003e ({ agentName: cfg.agentName, ...r }))\n        ];\n        for (const peer of (cfg.peerPrinters || [])) {\n          if (peer \u0026\u0026 peer.url) {\n            tasks.push(forwardPrintToPeer(peer.url, job).then(r =\u003e ({ agentName: peer.agentName || peer.agentId, ...r })));\n          }\n        }\n        const results = await Promise.all(tasks);\n        return sendJson(res, 200, { ok: true, printer: results.map(r =\u003e `${r.agentName}(${r.printer})`).join(\u0027、\u0027), results });\n      }\n      const result = await enqueuePrintJob({ ...job, id: job.id || `lan_${Date.now()}` });\n      return sendJson(res, 200, { ...result, agentName: cfg.agentName });\n    } catch (e) {\n      return sendJson(res, 500, { ok: false, error: e.message || \u0027列印失敗\u0027 });\n    }\n  }\n\n  // 5. 伺服器設定（同步 Firebase URL / Cloud URL / 印表機名稱）\n  if (pathname === \u0027/api/config\u0027) {\n    if (req.method === \u0027GET\u0027) return sendJson(res, 200, cfg);\n    if (req.method === \u0027POST\u0027) {\n      try {\n        const body = JSON.parse(await readBody(req) || \u0027{}\u0027);\n        let changed = false;\n        if (typeof body.fbUrl === \u0027string\u0027 \u0026\u0026 body.fbUrl.trim() \u0026\u0026 body.fbUrl.trim() !== cfg.fbUrl) {\n          cfg.fbUrl = body.fbUrl.trim();\n          changed = true;\n        }\n        if (typeof body.cloudUrl === \u0027string\u0027 \u0026\u0026 body.cloudUrl.trim() \u0026\u0026 body.cloudUrl.trim() !== cfg.cloudUrl) {\n          cfg.cloudUrl = body.cloudUrl.trim();\n          changed = true;\n        }\n        if (typeof body.printerName === \u0027string\u0027 \u0026\u0026 body.printerName.trim() !== cfg.printerName) {\n          cfg.printerName = body.printerName.trim();\n          changed = true;\n        }\n        if (changed) {\n          saveJsonAtomic(CFG_PATH, cfg);\n          checkAndMirrorFirebase(false);\n        }\n        return sendJson(res, 200, { ok: true, cfg, status: buildStatusPayload() });\n      } catch (e) {\n        return sendJson(res, 400, { ok: false, error: e.message });\n      }\n    }\n  }\n\n  // 6. 一次拉取完整資料包\n  if (pathname === \u0027/api/bundle\u0027 \u0026\u0026 req.method === \u0027GET\u0027) {\n    return sendJson(res, 200, {\n      version: db.version,\n      orders: db.orders,\n      deletedOrders: db.deletedOrders,\n      menu: db.menu,\n      poolSplit: db.poolSplit,\n      poolSplitMeta: db.poolSplitMeta,\n      status: buildStatusPayload()\n    });\n  }\n\n  // 7. 立即觸發檢查外網／熱備援鏡像\n  if (pathname === \u0027/api/mirror-now\u0027 \u0026\u0026 req.method === \u0027POST\u0027) {\n    await checkAndMirrorFirebase(false);\n    return sendJson(res, 200, buildStatusPayload());\n  }\n\n  // 8. 復網差異預覽與安全合併回傳 Firebase\n  if (pathname === \u0027/api/merge-preview\u0027 \u0026\u0026 req.method === \u0027GET\u0027) {\n    try {\n      const preview = await computeMergePreview();\n      delete preview.remote;\n      return sendJson(res, 200, preview);\n    } catch (e) {\n      return sendJson(res, 502, { ok: false, error: e.message || \u0027無法連線 Firebase\u0027 });\n    }\n  }\n\n  if (pathname === \u0027/api/merge-to-firebase\u0027 \u0026\u0026 req.method === \u0027POST\u0027) {\n    try {\n      const body = JSON.parse(await readBody(req) || \u0027{}\u0027);\n      const result = await executeMergeToFirebase(body);\n      return sendJson(res, 200, result);\n    } catch (e) {\n      return sendJson(res, 502, { ok: false, error: e.message || \u0027合併回傳失敗\u0027 });\n    }\n  }\n\n  // 9. 相容原有 /api/orders、/api/menu、/api/poolSplit 讀寫（逐筆合併）\n  if (pathname.startsWith(\u0027/api/\u0027)) {\n    const key = pathname.replace(\u0027/api/\u0027, \u0027\u0027).split(\u0027/\u0027)[0];\n    if (req.method === \u0027GET\u0027) {\n      if (key === \u0027orders\u0027) return sendJson(res, 200, db.orders);\n      if (key === \u0027deletedOrders\u0027) return sendJson(res, 200, db.deletedOrders);\n      if (key === \u0027menu\u0027) return sendJson(res, 200, db.menu);\n      if (key === \u0027poolSplit\u0027) return sendJson(res, 200, { map: db.poolSplit, meta: db.poolSplitMeta });\n      return sendJson(res, 404, { ok: false, error: \u0027Unknown key\u0027 });\n    }\n\n    if (req.method === \u0027POST\u0027 || req.method === \u0027PUT\u0027) {\n      try {\n        const payload = JSON.parse(await readBody(req) || \u0027null\u0027);\n        if (key === \u0027orders\u0027) {\n          const incOrders = Array.isArray(payload) ? payload : (Array.isArray(payload?.orders) ? payload.orders : []);\n          const incDel = (!Array.isArray(payload) \u0026\u0026 payload?.deletedOrders) ? payload.deletedOrders : {};\n          const merged = mergeOrdersData(db.orders, db.deletedOrders, incOrders, incDel);\n          db.orders = merged.orders;\n          db.deletedOrders = merged.deletedOrders;\n          db.meta.ordersUpdatedAt = Date.now();\n          db.dirty.orders = true;\n        } else if (key === \u0027deletedOrders\u0027 \u0026\u0026 payload \u0026\u0026 typeof payload === \u0027object\u0027) {\n          const merged = mergeOrdersData(db.orders, db.deletedOrders, [], payload);\n          db.orders = merged.orders;\n          db.deletedOrders = merged.deletedOrders;\n          db.dirty.orders = true;\n        } else if (key === \u0027menu\u0027 \u0026\u0026 payload \u0026\u0026 Array.isArray(payload.menu)) {\n          db.menu = mergeMenuData(db.menu, payload);\n          db.meta.menuUpdatedAt = Date.now();\n          db.dirty.menu = true;\n        } else if (key === \u0027poolSplit\u0027 \u0026\u0026 payload \u0026\u0026 typeof payload === \u0027object\u0027) {\n          const incMap = payload.map || payload;\n          const incMeta = payload.meta || {};\n          const merged = mergePoolSplitData(db.poolSplit, db.poolSplitMeta, incMap, incMeta);\n          db.poolSplit = merged.poolSplit;\n          db.poolSplitMeta = merged.poolSplitMeta;\n          db.meta.poolSplitUpdatedAt = Date.now();\n          db.dirty.poolSplit = true;\n        } else {\n          return sendJson(res, 400, { ok: false, error: \u0027Invalid payload\u0027 });\n        }\n\n        db.version = (db.version || 1) + 1;\n        saveJsonAtomic(DB_PATH, db);\n        broadcastEvent(\u0027update\u0027, { version: db.version, key, status: buildStatusPayload() });\n        return sendJson(res, 200, { ok: true, version: db.version, status: buildStatusPayload() });\n      } catch (e) {\n        return sendJson(res, 400, { ok: false, error: e.message });\n      }\n    }\n  }\n\n  res.writeHead(404, { \u0027Content-Type\u0027: \u0027text/plain; charset=utf-8\u0027 });\n  res.end(\u0027Not Found\u0027);\n});\n\nserver.listen(PORT, \u00270.0.0.0\u0027, async () =\u003e {\n  const pInfo = await detectWindowsPrinters();\n  const ips = getLanIps();\n  console.log(\u0027==============================================================\u0027);\n  console.log(`  龍星餐廳 POS v21 — [${cfg.agentName}] 區網熱備援＋遠端列印主機已啟動！`);\n  console.log(\u0027==============================================================\u0027);\n  if (ips.length) {\n    ips.forEach(ip =\u003e console.log(`  📱 本機區網網址： http://${ip}:${PORT}`));\n  } else {\n    console.log(`  📱 本機測試網址： http://localhost:${PORT}`);\n  }\n  console.log(`  🏷️  主機識別代號： ${cfg.agentId}（${cfg.agentName}）`);\n  console.log(`  🖨️  目標印表機： ${cfg.printerName || detectedPrinter || \u0027(Windows 預設印表機)\u0027}`);\n  const realList = (pInfo.printers || []).filter(p =\u003e !VIRTUAL_PRINTER_RE.test(p.Name || \u0027\u0027));\n  if (realList.length) {\n    console.log(\u0027  📋 本機偵測到的實體／網路印表機：\u0027);\n    realList.forEach(p =\u003e console.log(`     - ${p.Name} [埠:${p.PortName || \u0027?\u0027}]${p.Default ? \u0027 (系統預設)\u0027 : \u0027\u0027}${p.WorkOffline ? \u0027 [離線]\u0027 : \u0027\u0027}`));\n  }\n  console.log(`  ☁️  Firebase 連線： ${cfg.fbUrl || \u0027(尚未設定)\u0027}`);\n  console.log(`  📡 資料庫熱備援： ${cfg.mirrorEnabled ? \u0027開啟（主伺服器）\u0027 : \u0027關閉（純遠端列印從機）\u0027}`);\n  console.log(\u0027==============================================================\u0027);\n\n  if (cfg.mirrorEnabled) {\n    checkAndMirrorFirebase(false);\n    setInterval(() =\u003e checkAndMirrorFirebase(false), 20000);\n  }\n  if (IS_MANAGER_PC \u0026\u0026 cfg.agentId === \u0027manager\u0027 \u0026\u0026 normalizeFbBase(cfg.fbUrl)) {\n    fbPathRequest(\u0027DELETE\u0027, `printerAgents/${encodeURIComponent(RAW_HOST)}`, null, 5000).catch(() =\u003e {});\n  }\n  sendPrinterHeartbeat();\n  setInterval(() =\u003e pollFirebasePrintQueue(), 3000);\n  setInterval(() =\u003e sendPrinterHeartbeat(), 25000);\n});\n";
   const LAN_BAT = "@echo off\r\nchcp 65001 >nul\r\ncd /d \"%~dp0\"\r\nwhere node >nul 2>nul\r\nif errorlevel 1 goto NO_NODE\r\nnode server.js\r\necho.\r\npause\r\nexit /b 0\r\n\r\n:NO_NODE\r\necho [ERROR] Node.js is not installed. Please install Node.js LTS from https://nodejs.org/\r\npause\r\nexit /b 1\r\n";
 
   function renderMergeModal() {
@@ -6164,7 +6443,17 @@
         renderPosModal(true); showToast(`已加入 1 桌「${m.name}」`);
       } else if (m.mode === 'range' || m.mode === 'market') {
         const initNote = m.catId === 'cat_platter' && state.selectedPlatterPlate ? state.selectedPlatterPlate : '';
-        state.numpadCtx = { menuId: m.id, val: '', flavor: '', note: initNote, qty: defQty, qtyMode: defQMode, portion: el.dataset.portion || '' };
+        const wUnit = (m.weightUnit === '斤' || m.weightUnit === '公斤') ? m.weightUnit : '兩';
+        const useWeigh = m.mode === 'market' && !!m.weighable;
+        state.numpadCtx = {
+          menuId: m.id, editUid: null, val: '', flavor: '', note: initNote, qty: defQty, qtyMode: defQMode, portion: el.dataset.portion || '',
+          inputMode: useWeigh ? 'weigh' : 'direct',
+          weightUnit: wUnit,
+          wVal: '', wJin: '', wLiang: '',
+          wPrice: m.weightPrice > 0 ? String(m.weightPrice) : '',
+          wFocus: wUnit === '斤' ? 'wJin' : 'wVal',
+          roundDown10: false
+        };
         renderNumpadModal();
       } else {
         const portion = el.dataset.portion || m.unit || '份';
@@ -6206,9 +6495,71 @@
       return;
     }
 
-    // 數字鍵盤
+    // 數字鍵盤 & 秤重計算
+    if (act === 'open-weigh-edit') {
+      const it = state.tempItems.find(x => x.uid === el.dataset.uid);
+      if (!it) return;
+      const m = state.menu.find(x => x.id === it.menuId);
+      const wi = it.weighInfo || null;
+      const wUnit = wi?.unit || ((m?.weightUnit === '斤' || m?.weightUnit === '公斤') ? m.weightUnit : '兩');
+      const wPriceStr = wi?.unitPrice > 0 ? String(wi.unitPrice) : (m?.weightPrice > 0 ? String(m.weightPrice) : '');
+      state.numpadCtx = {
+        menuId: it.menuId || '',
+        fallbackName: it.name,
+        fallbackUnit: it.portion || '份',
+        editUid: it.uid,
+        val: it.price > 0 ? String(it.price) : '',
+        flavor: '',
+        note: wi ? (wi.baseNote || '') : (it.note || ''),
+        qty: Math.max(1, Number(it.qty || 1)),
+        qtyMode: it.qtyMode || 'per_table',
+        portion: it.portion || '',
+        inputMode: 'weigh',
+        weightUnit: wUnit,
+        wVal: wi?.wVal || '',
+        wJin: wi?.wJin || '',
+        wLiang: wi?.wLiang || '',
+        wPrice: wPriceStr,
+        wFocus: wUnit === '斤' ? 'wJin' : 'wVal',
+        roundDown10: !!wi?.roundDown10
+      };
+      renderNumpadModal();
+      return;
+    }
+    if (act === 'np-imode' && state.numpadCtx) {
+      state.numpadCtx.inputMode = el.dataset.imode === 'weigh' ? 'weigh' : 'direct';
+      if (state.numpadCtx.inputMode === 'weigh') {
+        state.numpadCtx.wFocus = state.numpadCtx.weightUnit === '斤' ? 'wJin' : 'wVal';
+      }
+      renderNumpadModal(); return;
+    }
+    if (act === 'np-wunit' && state.numpadCtx) {
+      const u = el.dataset.u;
+      if (u === '兩' || u === '斤' || u === '公斤') {
+        state.numpadCtx.weightUnit = u;
+        state.numpadCtx.wFocus = u === '斤' ? 'wJin' : 'wVal';
+        renderNumpadModal();
+      }
+      return;
+    }
+    if (act === 'np-wfocus' && state.numpadCtx) {
+      state.numpadCtx.wFocus = el.dataset.f || 'wVal';
+      renderNumpadModal(); return;
+    }
+    if (act === 'np-wclear' && state.numpadCtx) {
+      const f = state.numpadCtx.wFocus || (state.numpadCtx.weightUnit === '斤' ? 'wJin' : 'wVal');
+      state.numpadCtx[f] = '';
+      renderNumpadModal(); return;
+    }
+    if (act === 'np-round10' && state.numpadCtx) {
+      state.numpadCtx.roundDown10 = !state.numpadCtx.roundDown10;
+      renderNumpadModal(); return;
+    }
     if (act === 'np-preset' && state.numpadCtx) { state.numpadCtx.val = el.dataset.val; renderNumpadModal(); return; }
-    if (act === 'np-flavor' && state.numpadCtx) { state.numpadCtx.flavor = el.dataset.f; renderNumpadModal(); return; }
+    if (act === 'np-flavor' && state.numpadCtx) {
+      state.numpadCtx.flavor = state.numpadCtx.flavor === el.dataset.f ? '' : el.dataset.f;
+      renderNumpadModal(); return;
+    }
     if (act === 'np-qty-set' && state.numpadCtx) {
       state.numpadCtx.qty = Math.max(1, Number(el.dataset.val || 1));
       renderNumpadModal(); return;
@@ -6219,16 +6570,74 @@
     }
     if (act === 'np-key' && state.numpadCtx) {
       const k = el.dataset.k;
-      state.numpadCtx.val = k === '⌫' ? state.numpadCtx.val.slice(0, -1) : (state.numpadCtx.val + k).slice(0, 6);
+      const ctx = state.numpadCtx;
+      if (ctx.inputMode === 'weigh') {
+        const f = ctx.wFocus || (ctx.weightUnit === '斤' ? 'wJin' : 'wVal');
+        let cur = String(ctx[f] || '');
+        if (k === '⌫') {
+          cur = cur.slice(0, -1);
+        } else if (k === '.') {
+          if (f !== 'wPrice' && !cur.includes('.')) cur = cur ? `${cur}.` : '0.';
+        } else {
+          cur = (cur + k).slice(0, 7);
+        }
+        ctx[f] = cur;
+      } else {
+        ctx.val = k === '⌫' ? ctx.val.slice(0, -1) : (ctx.val + k).slice(0, 6);
+      }
       renderNumpadModal(); return;
     }
     if (act === 'np-confirm' && state.numpadCtx) {
-      const m = state.menu.find(x => x.id === state.numpadCtx.menuId);
-      const price = Number(state.numpadCtx.val || 0);
-      const qty = Math.max(1, Number(state.numpadCtx.qty || 1));
-      const portion = state.numpadCtx.portion || m.unit || '份';
-      const note = [state.numpadCtx.flavor, state.numpadCtx.note].filter(Boolean).join(' ');
-      state.tempItems.push({ uid: uid('oi'), menuId: m.id, catId: m.catId, name: m.name, mode: price ? 'fixed' : 'market', price, qty, qtyMode: state.numpadCtx.qtyMode, portion, station: m.station, note });
+      const ctx = state.numpadCtx;
+      const m = state.menu.find(x => x.id === ctx.menuId);
+      const qty = Math.max(1, Number(ctx.qty || 1));
+      const portion = ctx.portion || m?.unit || ctx.fallbackUnit || '份';
+      const baseNote = [ctx.flavor, (ctx.note || '').trim()].filter(Boolean).join(' ');
+
+      let price = 0, mode = 'market', note = baseNote, isWeightTotal = false, weighInfo = null;
+      if (ctx.inputMode === 'weigh') {
+        const wc = calcWeighState(ctx);
+        price = wc.finalTotal;
+        mode = price > 0 ? 'fixed' : 'market';
+        isWeightTotal = true;
+        note = [wc.weightLabel, baseNote].filter(Boolean).join(' ');
+        weighInfo = {
+          unit: wc.unit,
+          wVal: ctx.wVal || '',
+          wJin: ctx.wJin || '',
+          wLiang: ctx.wLiang || '',
+          unitPrice: wc.unitPrice,
+          roundDown10: !!ctx.roundDown10,
+          label: wc.weightLabel,
+          baseNote
+        };
+      } else {
+        price = Number(ctx.val || 0);
+        mode = price > 0 ? 'fixed' : 'market';
+      }
+
+      if (ctx.editUid) {
+        const it = state.tempItems.find(x => x.uid === ctx.editUid);
+        if (it) {
+          it.price = price;
+          it.qty = qty;
+          it.mode = mode;
+          it.note = note;
+          it.isWeightTotal = isWeightTotal;
+          if (weighInfo) it.weighInfo = weighInfo;
+          else delete it.weighInfo;
+          showToast(`已更新「${it.name}」${weighInfo?.label ? `（${weighInfo.label}）` : ''}`);
+        }
+      } else if (m) {
+        const newItem = {
+          uid: uid('oi'), menuId: m.id, catId: m.catId, name: m.name,
+          mode, price, qty, qtyMode: ctx.qtyMode, portion, station: m.station, note,
+          isWeightTotal
+        };
+        if (weighInfo) newItem.weighInfo = weighInfo;
+        state.tempItems.push(newItem);
+      }
+      state.numpadCtx = null;
       closeSubModal(); renderPosModal(true); return;
     }
 
@@ -6543,14 +6952,52 @@
       renderPrintModal();
       return;
     }
+    if (act === 'p-hide-portion') {
+      state.printHidePortion = !state.printHidePortion;
+      try { localStorage.setItem('longxing_print_hide_portion_v21', state.printHidePortion ? '1' : '0'); } catch (e) {}
+      renderPrintModal();
+      return;
+    }
     if (act === 'p-agent-sel') {
       state.selectedPrinterAgent = el.dataset.agent || '';
       try { localStorage.setItem('longxing_sel_printer_v21', state.selectedPrinterAgent); } catch (e) {}
       document.querySelectorAll('.remote-printer-badge').forEach(badge => {
         badge.innerHTML = DataSyncEngine.getPrinterAgentBadgeHtml();
       });
-      const hit = (state.printerAgents || []).find(a => a.agentId === state.selectedPrinterAgent);
-      showToast(`已切換目標印表機：${hit?.agentName || state.selectedPrinterAgent}`, 'info');
+      const inColdModal = !!el.closest('#submodal-box');
+      const hasSheet = inColdModal
+        ? !!document.querySelector('#submodal-box #print-sheets-container')
+        : !!document.querySelector('#modal-box #print-sheets-container');
+      if (hasSheet) {
+        openPrintCopiesDialog(inColdModal);
+      } else {
+        const hit = (state.printerAgents || []).find(a => a.agentId === state.selectedPrinterAgent);
+        showToast(`已切換目標印表機：${hit?.agentName || state.selectedPrinterAgent}`, 'info');
+      }
+      return;
+    }
+    if (act === 'pc-close') { closePrintCopiesDialog(); return; }
+    if (act === 'pc-adj' && state.printCopiesCtx) {
+      state.printCopiesCtx.copies = Math.max(1, Math.min(20, Number(state.printCopiesCtx.copies || 3) + Number(el.dataset.d || 0)));
+      renderPrintCopiesDialog(); return;
+    }
+    if (act === 'pc-set' && state.printCopiesCtx) {
+      state.printCopiesCtx.copies = Math.max(1, Math.min(20, Number(el.dataset.n || 3)));
+      renderPrintCopiesDialog(); return;
+    }
+    if (act === 'pc-confirm' && state.printCopiesCtx) {
+      const ctx = { ...state.printCopiesCtx };
+      closePrintCopiesDialog();
+      DataSyncEngine.sendRemotePrint(ctx.html, ctx.title, ctx.widthMm, ctx.copies).then(ok => {
+        if (ok && ctx.orderId) {
+          const o = state.orders.find(x => x.id === ctx.orderId);
+          if (o) {
+            o.printed = true;
+            DataSyncEngine.saveOrders();
+            renderApp();
+          }
+        }
+      });
       return;
     }
     if (act === 'p-size') {
@@ -6564,25 +7011,11 @@
       return;
     }
     if (act === 'do-remote-print') {
-      const o = state.orders.find(x => x.id === state.modalOrderId);
-      const container = document.querySelector('#modal-box #print-sheets-container') || document.getElementById('print-sheets-container');
-      if (!container) return;
-      const widthMm = state.printPaper === 'thermal_110' ? 110 : 92;
-      const title = o ? `${o.name} (${o.date} ${o.time})` : '龍星出單';
-      DataSyncEngine.sendRemotePrint(container.innerHTML, title, widthMm).then(ok => {
-        if (ok && o) {
-          o.printed = true;
-          DataSyncEngine.saveOrders();
-          renderApp();
-        }
-      });
+      openPrintCopiesDialog(false);
       return;
     }
     if (act === 'do-remote-cold-print') {
-      const container = document.querySelector('#submodal-box #print-sheets-container') || document.getElementById('print-sheets-container');
-      if (!container) return;
-      const widthMm = state.printPaper === 'thermal_110' ? 110 : 92;
-      DataSyncEngine.sendRemotePrint(container.innerHTML, `涼菜出單 (${state.filterDate})`, widthMm);
+      openPrintCopiesDialog(true);
       return;
     }
     if (act === 'do-print') {
@@ -6652,7 +7085,10 @@
         max: Number(m.max || 0),
         presetsStr: Array.isArray(m.presets) ? m.presets.join(',') : '',
         flavorsStr: Array.isArray(m.flavors) ? m.flavors.join(',') : '',
-        sizesStr: Array.isArray(m.sizes) ? m.sizes.join(',') : ''
+        sizesStr: Array.isArray(m.sizes) ? m.sizes.join(',') : '',
+        weighable: !!m.weighable,
+        weightUnit: (m.weightUnit === '斤' || m.weightUnit === '公斤') ? m.weightUnit : '兩',
+        weightPrice: Math.max(0, Number(m.weightPrice || 0))
       };
       renderDishEditorModal();
       return;
@@ -6677,8 +7113,24 @@
         max: 800,
         presetsStr: '',
         flavorsStr: '',
-        sizesStr: ''
+        sizesStr: '',
+        weighable: false,
+        weightUnit: '兩',
+        weightPrice: 0
       };
+      renderDishEditorModal();
+      return;
+    }
+    if (act === 'de-weigh-toggle' && state.dishEditCtx) {
+      syncDishEditorFromDom();
+      state.dishEditCtx.weighable = !state.dishEditCtx.weighable;
+      renderDishEditorModal();
+      return;
+    }
+    if (act === 'de-wunit' && state.dishEditCtx) {
+      syncDishEditorFromDom();
+      const u = el.dataset.u;
+      if (u === '兩' || u === '斤' || u === '公斤') state.dishEditCtx.weightUnit = u;
       renderDishEditorModal();
       return;
     }
@@ -6773,6 +7225,9 @@
           .split(/[,，、]+/).map(x => x.trim()).filter(Boolean);
         dishObj.sizes = String(ctx.sizesStr || '')
           .split(/[,，、]+/).map(x => x.trim()).filter(Boolean);
+        dishObj.weighable = !!ctx.weighable;
+        dishObj.weightUnit = (ctx.weightUnit === '斤' || ctx.weightUnit === '公斤') ? ctx.weightUnit : '兩';
+        dishObj.weightPrice = Math.max(0, Number(ctx.weightPrice || 0));
       }
 
       if (ctx.isNew) {
@@ -7605,6 +8060,8 @@
       if (['sm', 'md', 'lg'].includes(savedPrintSize)) state.printSize = savedPrintSize;
       const savedPrintPaper = localStorage.getItem('longxing_print_paper_v18');
       if (['a4_center', 'thermal_110'].includes(savedPrintPaper)) state.printPaper = savedPrintPaper;
+      const savedHidePortion = localStorage.getItem('longxing_print_hide_portion_v21');
+      if (savedHidePortion === '1') state.printHidePortion = true;
       const savedPrinterAgent = localStorage.getItem('longxing_sel_printer_v21');
       if (savedPrinterAgent) state.selectedPrinterAgent = savedPrinterAgent;
     } catch (e) {}
