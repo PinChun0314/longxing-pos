@@ -1599,6 +1599,23 @@
     }));
   }
 
+  function normalizeMenuItems(list) {
+    return (list || []).filter(Boolean).map(m => {
+      const base = { ...m, available: m.available !== false, station: m.station === 'cold' ? 'cold' : 'hot', tag: m.tag || '' };
+      if (base.mode === 'set') {
+        base.subItems = Array.isArray(base.subItems) ? base.subItems : [];
+      } else if (base.mode === 'variants') {
+        base.variants = Array.isArray(base.variants) ? base.variants : [];
+      } else if (base.mode === 'range') {
+        base.presets = Array.isArray(base.presets) ? base.presets : [];
+      } else if (base.mode === 'market') {
+        base.flavors = Array.isArray(base.flavors) ? base.flavors : [];
+        base.sizes = Array.isArray(base.sizes) ? base.sizes : [];
+      }
+      return base;
+    });
+  }
+
   function loadSnapshots() {
     try {
       const list = JSON.parse(localStorage.getItem(KEY_SNAPSHOTS) || '[]');
@@ -1728,7 +1745,7 @@
       });
       return {
         categories: Array.isArray(remoteMenuObj.categories) ? remoteMenuObj.categories : localMenuObj.categories,
-        menu: mergedDishes,
+        menu: normalizeMenuItems(mergedDishes),
         platterPlates: Array.isArray(remoteMenuObj.platterPlates) && remoteMenuObj.platterPlates.length
           ? remoteMenuObj.platterPlates
           : (localMenuObj.platterPlates || [...DEFAULT_PLATTER_PLATES])
@@ -1828,7 +1845,7 @@
         const mRaw = JSON.parse(localStorage.getItem(KEY_MENU) || 'null');
         if (mRaw && Array.isArray(mRaw.categories) && Array.isArray(mRaw.menu)) {
           state.categories = mRaw.categories;
-          state.menu = mRaw.menu;
+          state.menu = normalizeMenuItems(mRaw.menu);
           state.platterPlates = Array.isArray(mRaw.platterPlates) && mRaw.platterPlates.length
             ? mRaw.platterPlates
             : [...DEFAULT_PLATTER_PLATES];
@@ -2254,7 +2271,7 @@
               mergedMenu.categories = payload.categories;
               mergedMenu.platterPlates = payload.platterPlates;
             }
-            state.menu = mergedMenu.menu;
+            state.menu = normalizeMenuItems(mergedMenu.menu);
             try { localStorage.setItem(KEY_MENU, JSON.stringify(mergedMenu)); } catch (e) {}
             const res = await fetch(this.getFbUrl('menu'), {
               method: 'PUT', headers: { 'Content-Type': 'application/json' },
@@ -2364,7 +2381,7 @@
             ? this.mergeMenu({ categories: state.categories, menu: state.menu, platterPlates: state.platterPlates }, remoteMenu)
             : remoteMenu;
           state.categories = mergedMenu.categories || state.categories;
-          state.menu = mergedMenu.menu;
+          state.menu = normalizeMenuItems(mergedMenu.menu);
           if (Array.isArray(mergedMenu.platterPlates) && mergedMenu.platterPlates.length) {
             state.platterPlates = mergedMenu.platterPlates;
           }
@@ -5047,6 +5064,7 @@
                   <div style="font-size:12px; color:#475569; margin-top:3px;">${escHtml(priceTxt)}</div>
                 </div>
                 <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+                  ${state.adminCatFilter !== 'all' && !kw ? `<button class="btn btn-xs" data-action="adm-dish-move" data-id="${m.id}" data-dir="-1" title="上移">▲</button><button class="btn btn-xs" data-action="adm-dish-move" data-id="${m.id}" data-dir="1" title="下移">▼</button>` : ''}
                   ${m.mode === 'set'
                     ? `<button class="btn btn-xs btn-amber" data-action="adm-goto-set" data-id="${m.id}">🍱 編輯套餐內容</button>`
                     : `<button class="btn btn-xs btn-blue" data-action="adm-edit-dish" data-id="${m.id}">✏️ 編輯</button>
@@ -5066,13 +5084,17 @@
       if (cur) state.adminSelSetId = cur.id;
       body = `
         <div style="display:flex; gap:12px; flex-wrap:wrap;">
-          <div style="width:220px; flex:0 0 220px; display:flex; flex-direction:column; gap:6px;">
+          <div style="width:265px; flex:0 0 265px; display:flex; flex-direction:column; gap:6px;">
             <button class="btn btn-green" data-action="adm-new-set">＋ 新增桌菜套餐</button>
-            ${sets.map(s => `
-              <button class="btn ${cur && cur.id === s.id ? 'btn-navy' : ''}" style="justify-content:space-between; text-align:left;" data-action="adm-sel-set" data-id="${s.id}">
-                <span style="overflow:hidden; text-overflow:ellipsis;">${escHtml(s.name)}</span>
-                <span style="font-size:11px; opacity:0.85;">${(s.subItems || []).length}道</span>
-              </button>
+            ${sets.map((s, sIdx) => `
+              <div style="display:flex; align-items:center; gap:4px;">
+                <button class="btn ${cur && cur.id === s.id ? 'btn-navy' : ''}" style="flex:1; min-width:0; justify-content:space-between; text-align:left;" data-action="adm-sel-set" data-id="${s.id}">
+                  <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escHtml(s.name)}</span>
+                  <span style="font-size:11px; opacity:0.85; flex-shrink:0;">${(s.subItems || []).length}道</span>
+                </button>
+                <button class="btn btn-xs" style="padding:4px 6px;" data-action="adm-set-move" data-id="${s.id}" data-dir="-1" title="上移" ${sIdx === 0 ? 'disabled' : ''}>▲</button>
+                <button class="btn btn-xs" style="padding:4px 6px;" data-action="adm-set-move" data-id="${s.id}" data-dir="1" title="下移" ${sIdx === sets.length - 1 ? 'disabled' : ''}>▼</button>
+              </div>
             `).join('')}
           </div>
           <div style="flex:1; min-width:300px; background:#fff; border:1px solid #cbd5e1; border-radius:10px; padding:12px;">
@@ -5104,6 +5126,8 @@
                     <input type="number" min="1" class="fc" style="width:58px; padding:4px 6px; text-align:center;" value="${Math.max(1, Number(s.qty || 1))}" title="單桌數量" data-action="adm-sub-f" data-subid="${s.subId}" data-f="qty" />
                     <input class="fc" style="flex:1; min-width:90px; padding:4px 7px;" value="${escHtml(s.note || '')}" placeholder="預設備注" data-action="adm-sub-f" data-subid="${s.subId}" data-f="note" />
                     <button class="btn btn-xs" data-action="adm-sub-st" data-subid="${s.subId}">${s.station==='cold'?'❄️冷':'🔥熱'}</button>
+                    <button class="btn btn-xs" data-action="adm-sub-move" data-subid="${s.subId}" data-dir="-1" title="上移" ${idx === 0 ? 'disabled' : ''}>▲</button>
+                    <button class="btn btn-xs" data-action="adm-sub-move" data-subid="${s.subId}" data-dir="1" title="下移" ${idx === (cur.subItems || []).length - 1 ? 'disabled' : ''}>▼</button>
                     <button class="btn btn-xs btn-blue" data-action="open-swap" data-mode="admin_swap" data-subid="${s.subId}">🔄</button>
                     <button class="btn btn-xs btn-outline-red" data-action="adm-sub-del" data-subid="${s.subId}">✕</button>
                   </div>
@@ -5157,6 +5181,32 @@
             </div>
             `;
           }).join('')}
+        </div>
+
+        <div style="margin-top:16px; padding-top:12px; border-top:2px dashed #cbd5e1;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+            <strong style="font-size:14.5px; color:#92400e;">🍽️ 拼盤盤子種類管理與排序（上下調整顯示順序）</strong>
+            <span class="pill pill-orange">共 ${(state.platterPlates || []).length} 種</span>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
+            <input id="adm-new-plate-name" class="fc" style="flex:1; min-width:160px;" placeholder="輸入新盤子名稱（如：大圓盤、特大船盤...）" />
+            <button class="btn btn-amber" data-action="adm-plate-add">＋ 新增盤子</button>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:6px;">
+            ${(state.platterPlates || []).map((p, idx) => `
+              <div style="background:#fffbeb; border:1px solid #fcd34d; border-radius:8px; padding:7px 10px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px;">
+                <div style="display:flex; align-items:center; gap:6px; flex:1; min-width:160px;">
+                  <span style="font-size:12px; font-weight:900; color:#92400e; min-width:22px;">${idx + 1}.</span>
+                  <input class="fc" style="flex:1; min-width:110px; padding:4px 8px; font-weight:800;" value="${escHtml(p)}" data-action="adm-plate-name" data-idx="${idx}" />
+                </div>
+                <div style="display:flex; gap:5px; align-items:center;">
+                  <button class="btn btn-xs" data-action="adm-plate-move" data-idx="${idx}" data-dir="-1" title="上移">▲</button>
+                  <button class="btn btn-xs" data-action="adm-plate-move" data-idx="${idx}" data-dir="1" title="下移">▼</button>
+                  <button class="btn btn-xs btn-outline-red" data-action="adm-plate-del" data-idx="${idx}">移除</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
         </div>
       `;
     } else if (state.adminTab === 'import') {
@@ -6265,16 +6315,24 @@
         renderSwapModal(true);
       } else if (ctx.mode === 'add') {
         const it = state.tempItems.find(x => x.uid === ctx.itemUid);
-        if (it) { it.subItems.push({ subId: uid('sub'), catId, name: finalName, portion: '盤', qty: 1, subQtyMode: 'per_table', station: 'cold', priceDiff: 0, note: '' }); }
+        if (it) {
+          if (!Array.isArray(it.subItems)) it.subItems = [];
+          it.subItems.push({ subId: uid('sub'), catId, name: finalName, portion: '盤', qty: 1, subQtyMode: 'per_table', station: 'cold', priceDiff: 0, note: '' });
+        }
         closeSubModal(); renderPosModal(true);
         showToast(`已加入「${finalName}」`);
       } else if (ctx.mode === 'admin_add') {
         const s = state.menu.find(x => x.id === state.adminSelSetId);
-        if (s) { s.subItems.push({ subId: uid('tpl'), catId, name: finalName, portion: '盤', qty: 1, subQtyMode: 'per_table', station: 'cold', note: '' }); DataSyncEngine.saveMenu(); }
+        if (s) {
+          if (!Array.isArray(s.subItems)) s.subItems = [];
+          s.subItems.push({ subId: uid('tpl'), catId, name: finalName, portion: '盤', qty: 1, subQtyMode: 'per_table', station: 'cold', note: '' });
+          DataSyncEngine.saveMenu();
+        }
         closeSubModal(); renderAdminModal();
         showToast(`已加入桌菜範本：「${finalName}」`);
       } else if (ctx.mode === 'admin_swap') {
         const s = state.menu.find(x => x.id === state.adminSelSetId);
+        if (s && !Array.isArray(s.subItems)) s.subItems = [];
         const sub = s?.subItems.find(x => x.subId === ctx.subId);
         if (sub) { sub.name = finalName; sub.catId = catId; sub.portion = '盤'; sub.station = 'cold'; DataSyncEngine.saveMenu(); }
         closeSubModal(); renderAdminModal();
@@ -6296,14 +6354,22 @@
         renderSwapModal(true);
       } else if (state.swapCtx.mode === 'add') {
         const it = state.tempItems.find(x => x.uid === state.swapCtx.itemUid);
-        if (it) { it.subItems.push({ subId: uid('sub'), catId: m.catId, name: m.name, portion, qty: defQty, subQtyMode: 'per_table', station: m.station, priceDiff: 0, note: '' }); }
+        if (it) {
+          if (!Array.isArray(it.subItems)) it.subItems = [];
+          it.subItems.push({ subId: uid('sub'), catId: m.catId, name: m.name, portion, qty: defQty, subQtyMode: 'per_table', station: m.station, priceDiff: 0, note: '' });
+        }
         closeSubModal(); renderPosModal(true);
       } else if (state.swapCtx.mode === 'admin_add') {
         const s = state.menu.find(x => x.id === state.adminSelSetId);
-        if (s) { s.subItems.push({ subId: uid('tpl'), catId: m.catId, name: m.name, portion, qty: defQty, subQtyMode: 'per_table', station: m.station, note: '' }); DataSyncEngine.saveMenu(); }
+        if (s) {
+          if (!Array.isArray(s.subItems)) s.subItems = [];
+          s.subItems.push({ subId: uid('tpl'), catId: m.catId, name: m.name, portion, qty: defQty, subQtyMode: 'per_table', station: m.station, note: '' });
+          DataSyncEngine.saveMenu();
+        }
         closeSubModal(); renderAdminModal();
       } else if (state.swapCtx.mode === 'admin_swap') {
         const s = state.menu.find(x => x.id === state.adminSelSetId);
+        if (s && !Array.isArray(s.subItems)) s.subItems = [];
         const sub = s?.subItems.find(x => x.subId === state.swapCtx.subId);
         if (sub) { sub.name = m.name; sub.catId = m.catId; sub.portion = portion; sub.station = m.station; if (defQty > 1) sub.qty = defQty; DataSyncEngine.saveMenu(); }
         closeSubModal(); renderAdminModal();
@@ -6730,18 +6796,108 @@
     }
     if (act === 'adm-sub-st') {
       const s = state.menu.find(x => x.id === state.adminSelSetId);
-      const sub = s?.subItems.find(x => x.subId === el.dataset.subid);
+      const sub = s?.subItems?.find(x => x.subId === el.dataset.subid);
       if (sub) { sub.station = sub.station === 'cold' ? 'hot' : 'cold'; DataSyncEngine.saveMenu(); renderAdminModal(); }
       return;
     }
     if (act === 'adm-sub-del') {
       const s = state.menu.find(x => x.id === state.adminSelSetId);
-      if (s) { s.subItems = s.subItems.filter(x => x.subId !== el.dataset.subid); DataSyncEngine.saveMenu(); renderAdminModal(); }
+      if (s) { s.subItems = (s.subItems || []).filter(x => x.subId !== el.dataset.subid); DataSyncEngine.saveMenu(); renderAdminModal(); }
       return;
     }
     if (act === 'adm-sub-manual') {
       const s = state.menu.find(x => x.id === state.adminSelSetId);
-      if (s) { s.subItems.push({ subId: uid('tpl'), name: '新菜色', portion: '大', qty: 1, subQtyMode: 'per_table', station: 'hot', note: '' }); DataSyncEngine.saveMenu(); renderAdminModal(); }
+      if (s) {
+        if (!Array.isArray(s.subItems)) s.subItems = [];
+        s.subItems.push({ subId: uid('tpl'), name: '新菜色', portion: '大', qty: 1, subQtyMode: 'per_table', station: 'hot', note: '' });
+        DataSyncEngine.saveMenu();
+        renderAdminModal();
+      }
+      return;
+    }
+    if (act === 'adm-set-move') {
+      const id = el.dataset.id;
+      const dir = Number(el.dataset.dir || 0);
+      if (dir) {
+        const idxs = [];
+        state.menu.forEach((m, i) => { if (m.mode === 'set') idxs.push(i); });
+        const curPos = idxs.findIndex(i => state.menu[i].id === id);
+        const tgtPos = curPos + dir;
+        if (curPos >= 0 && tgtPos >= 0 && tgtPos < idxs.length) {
+          const iA = idxs[curPos], iB = idxs[tgtPos];
+          [state.menu[iA], state.menu[iB]] = [state.menu[iB], state.menu[iA]];
+          DataSyncEngine.saveMenu();
+          renderAdminModal();
+        }
+      }
+      return;
+    }
+    if (act === 'adm-sub-move') {
+      const subId = el.dataset.subid;
+      const dir = Number(el.dataset.dir || 0);
+      const s = state.menu.find(x => x.id === state.adminSelSetId);
+      if (s && Array.isArray(s.subItems) && dir) {
+        const idx = s.subItems.findIndex(x => x.subId === subId);
+        const tgt = idx + dir;
+        if (idx >= 0 && tgt >= 0 && tgt < s.subItems.length) {
+          [s.subItems[idx], s.subItems[tgt]] = [s.subItems[tgt], s.subItems[idx]];
+          DataSyncEngine.saveMenu();
+          renderAdminModal();
+        }
+      }
+      return;
+    }
+    if (act === 'adm-dish-move') {
+      const id = el.dataset.id;
+      const dir = Number(el.dataset.dir || 0);
+      const catId = state.adminCatFilter;
+      if (catId !== 'all' && dir) {
+        const idxs = [];
+        state.menu.forEach((m, i) => { if (m.catId === catId) idxs.push(i); });
+        const curPos = idxs.findIndex(i => state.menu[i].id === id);
+        const tgtPos = curPos + dir;
+        if (curPos >= 0 && tgtPos >= 0 && tgtPos < idxs.length) {
+          const iA = idxs[curPos], iB = idxs[tgtPos];
+          [state.menu[iA], state.menu[iB]] = [state.menu[iB], state.menu[iA]];
+          DataSyncEngine.saveMenu();
+          renderAdminModal();
+        }
+      }
+      return;
+    }
+    if (act === 'adm-plate-add') {
+      const inp = document.getElementById('adm-new-plate-name');
+      const name = (inp?.value || '').trim();
+      if (!name) { showToast('請輸入盤子名稱', 'warn'); return; }
+      if (!Array.isArray(state.platterPlates)) state.platterPlates = [...DEFAULT_PLATTER_PLATES];
+      if (state.platterPlates.includes(name)) { showToast('已有相同名稱的盤子', 'warn'); return; }
+      state.platterPlates.push(name);
+      DataSyncEngine.saveMenu();
+      renderAdminModal();
+      showToast(`已新增盤子「${name}」`);
+      return;
+    }
+    if (act === 'adm-plate-move') {
+      const idx = Number(el.dataset.idx);
+      const dir = Number(el.dataset.dir || 0);
+      const tgt = idx + dir;
+      if (Array.isArray(state.platterPlates) && idx >= 0 && tgt >= 0 && tgt < state.platterPlates.length) {
+        [state.platterPlates[idx], state.platterPlates[tgt]] = [state.platterPlates[tgt], state.platterPlates[idx]];
+        DataSyncEngine.saveMenu();
+        renderAdminModal();
+      }
+      return;
+    }
+    if (act === 'adm-plate-del') {
+      const idx = Number(el.dataset.idx);
+      if (!Array.isArray(state.platterPlates) || state.platterPlates.length <= 1) {
+        showToast('至少需保留一種盤子', 'warn'); return;
+      }
+      const removed = state.platterPlates.splice(idx, 1)[0];
+      if (state.selectedPlatterPlate === removed) state.selectedPlatterPlate = state.platterPlates[0];
+      DataSyncEngine.saveMenu();
+      renderAdminModal();
+      showToast(`已移除盤子「${removed}」`, 'warn');
       return;
     }
     if (act === 'adm-cat-st') {
@@ -7118,6 +7274,19 @@
       return;
     }
 
+    // 9.5 後台分類管理：修改拼盤盤子名稱
+    if (act === 'adm-plate-name') {
+      const idx = Number(el.dataset.idx);
+      const v = el.value.trim();
+      if (v && Array.isArray(state.platterPlates) && idx >= 0 && idx < state.platterPlates.length) {
+        const old = state.platterPlates[idx];
+        state.platterPlates[idx] = v;
+        if (state.selectedPlatterPlate === old) state.selectedPlatterPlate = v;
+        DataSyncEngine.saveMenu();
+      }
+      return;
+    }
+
     // 10. 後台備份還原：匯入 JSON 備份檔
     if (act === 'adm-import-json-file') {
       const file = el.files?.[0];
@@ -7127,7 +7296,7 @@
         try {
           const data = JSON.parse(String(reader.result || '{}'));
           if (Array.isArray(data.categories)) state.categories = data.categories;
-          if (Array.isArray(data.menu)) state.menu = data.menu;
+          if (Array.isArray(data.menu)) state.menu = normalizeMenuItems(data.menu);
           if (Array.isArray(data.platterPlates) && data.platterPlates.length) state.platterPlates = data.platterPlates;
           if (Array.isArray(data.orders)) state.orders = normalizeOrders(data.orders);
           DataSyncEngine.saveMenu();
