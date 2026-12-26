@@ -67,7 +67,7 @@ const DEFAULT_CFG = IS_MANAGER_PC ? {
   fbUrl: 'https://longxing-pos-5d8ba-default-rtdb.asia-southeast1.firebasedatabase.app/',
   cloudUrl: 'https://pinchun0314.github.io/longxing-pos/',
   printerName: '',
-  printOffsetXMm: -2,
+  printOffsetXMm: -2.5,
   mirrorEnabled: false,
   peerPrinters: [{ agentId: 'counter', agentName: '櫃檯印表機', url: 'http://192.168.4.52:3000' }]
 } : {
@@ -76,7 +76,7 @@ const DEFAULT_CFG = IS_MANAGER_PC ? {
   fbUrl: 'https://longxing-pos-5d8ba-default-rtdb.asia-southeast1.firebasedatabase.app/',
   cloudUrl: 'https://pinchun0314.github.io/longxing-pos/',
   printerName: '',
-  printOffsetXMm: -2,
+  printOffsetXMm: -2.5,
   mirrorEnabled: true,
   peerPrinters: [{ agentId: 'manager', agentName: '經理室印表機', url: 'http://192.168.4.62:3000' }]
 };
@@ -224,9 +224,9 @@ async function detectWindowsPrinters() {
 }
 
 function buildStandaloneReceiptHtml(job) {
-  const widthMm = Number(job.widthMm) === 110 ? 110 : (Number(job.widthMm) || 92);
-  // 內部以 384px 排版確保粗框與大字體絕不撐爆右邊界，列印時再等比精準縮放至實體寬度(92mm / 110mm)置中
-  const pxW = widthMm === 110 ? 416 : 384;
+  const widthMm = Number(job.widthMm) === 110 ? 110 : (Number(job.widthMm) || 95);
+  // 內部以 396px 排版確保粗框與大字體絕不撐爆右邊界，列印時再等比精準縮放至實體寬度(95mm / 110mm)
+  const pxW = widthMm === 110 ? 416 : 396;
   return `<!DOCTYPE html>
 <html lang="zh-TW">
 <head>
@@ -262,10 +262,11 @@ function buildStandaloneReceiptHtml(job) {
   .r108-dishes { width: 100%; border-collapse: collapse; table-layout: auto; margin-bottom: 7px; }
   .r108-dishes th, .r108-dishes td { border: 1.5px solid #000; padding: 5px 4px; vertical-align: top; color: #000; }
   .r108-dishes th { background: #f1f5f9; font-weight: 900; font-size: calc(16.5px * var(--ps)); white-space: nowrap; }
+  .r108-dishes th.col-tight { font-size: calc(12.5px * var(--ps)); padding: 4px 2px; text-align: center; }
   .r108-dishes .col-name { font-size: calc(20px * var(--ps)); font-weight: 900; line-height: 1.28; word-break: break-word; }
   .r108-dish-note { font-size: calc(16.5px * var(--ps)); font-weight: 800; line-height: 1.25; margin-top: 2px; }
   .r108-total-tag { font-size: calc(16.5px * var(--ps)); font-weight: 900; }
-  .r108-dishes .col-tight { width: 1%; white-space: nowrap; text-align: right; padding: 5px 3px; font-size: calc(19px * var(--ps)); font-weight: 900; line-height: 1.28; }
+  .r108-dishes td.col-tight { width: 1%; white-space: nowrap; text-align: center; padding: 5px 2px; font-size: calc(16.5px * var(--ps)); font-weight: 900; line-height: 1.28; }
   .r108-subqty { font-size: calc(15px * var(--ps)); font-weight: 900; }
   .r108-extra { border: 1.5px solid #000; min-height: 82px; padding: 5px 6px; color: #000; }
   .r108-extra-title { font-size: calc(17px * var(--ps)); font-weight: 900; margin-bottom: 3px; }
@@ -300,8 +301,8 @@ async function printHtmlSilently(job) {
   const pngPath = path.join(PRINT_TMP_DIR, `${jobId}.png`);
   const profileDir = path.join(PRINT_TMP_DIR, 'headless_profile');
 
-  const widthMm = Number(job.widthMm) === 110 ? 110 : (Number(job.widthMm) || 92);
-  const pxW = widthMm === 110 ? 416 : 384;
+  const widthMm = Number(job.widthMm) === 110 ? 110 : (Number(job.widthMm) || 95);
+  const pxW = widthMm === 110 ? 416 : 396;
   fs.writeFileSync(htmlPath, buildStandaloneReceiptHtml(job), 'utf8');
 
   try {
@@ -323,7 +324,7 @@ async function printHtmlSilently(job) {
     // 2. 透過 Windows 內建 .NET PrintDocument 裁切實際高度、水平置中並自動跨頁列印至目標印表機
     const targetPrinter = (job.printerName || cfg.printerName || detectedPrinter || '').trim();
     const targetWidthHundredthIn = (widthMm / 25.4 * 100).toFixed(2);
-    const offsetXMm = Number.isFinite(Number(job.offsetXMm)) ? Number(job.offsetXMm) : (Number.isFinite(Number(cfg.printOffsetXMm)) ? Number(cfg.printOffsetXMm) : -2);
+    const offsetXMm = Number.isFinite(Number(job.offsetXMm)) ? Number(job.offsetXMm) : (Number.isFinite(Number(cfg.printOffsetXMm)) ? Number(cfg.printOffsetXMm) : -2.5);
     const offsetXHundredthIn = (offsetXMm / 25.4 * 100).toFixed(2);
     const escPs = (s) => String(s || '').replace(/'/g, "''");
     const dryRunPdf = job.dryRunPdfPath ? escPs(job.dryRunPdfPath) : '';
@@ -606,7 +607,7 @@ async function pollFirebasePrintQueue() {
       }
 
       processedPrintJobs.add(id);
-      console.log(`[收到雲端遠端出單][${cfg.agentName}] ${job.title || id} (${job.widthMm || 92}mm)`);
+      console.log(`[收到雲端遠端出單][${cfg.agentName}] ${job.title || id} (${job.widthMm || 95}mm)`);
       await fbPathRequest('PATCH', `printQueue/${encodeURIComponent(id)}`, {
         status: 'printing',
         agentId: cfg.agentId,
