@@ -1,5 +1,5 @@
 // =========================================================================
-// 龍星餐廳 POS v38 — 零相依 Node.js 區網熱備援 ＋ 雙主機遠端靜默列印伺服器
+// 龍星餐廳 POS v40 — 零相依 Node.js 區網熱備援 ＋ 雙主機遠端靜默列印伺服器
 // 執行方式：雙擊「啟動區網伺服器.bat」或於終端機執行 node server.js
 // 功能：
 //   1. 直接提供同資料夾內的 index.html（iOS Safari 同源連線，徹底避開 HTTPS→HTTP 封鎖）
@@ -1130,7 +1130,7 @@ server.listen(PORT, '0.0.0.0', async () => {
   const pInfo = await detectWindowsPrinters();
   const ips = getLanIps();
   console.log('==============================================================');
-  console.log(`  龍星餐廳 POS v38 — [${cfg.agentName}] 區網熱備援＋遠端列印主機已啟動！`);
+  console.log(`  龍星餐廳 POS v40 — [${cfg.agentName}] 區網熱備援＋遠端列印主機已啟動！`);
   console.log('==============================================================');
   if (ips.length) {
     ips.forEach(ip => console.log(`  📱 本機區網網址： http://${ip}:${PORT}`));
