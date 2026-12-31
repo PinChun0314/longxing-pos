@@ -1,5 +1,5 @@
 // =========================================================================
-// 龍星餐廳 POS v62 — 零相依 Node.js 區網熱備援 ＋ 雙主機遠端靜默列印伺服器
+// 龍星餐廳 POS v63 — 零相依 Node.js 區網熱備援 ＋ 雙主機遠端靜默列印伺服器
 // 執行方式：雙擊「啟動區網伺服器.bat」或於終端機執行 node server.js
 // 功能：
 //   1. 直接提供同資料夾內的 index.html（iOS Safari 同源連線，徹底避開 HTTPS→HTTP 封鎖）
@@ -268,7 +268,7 @@ function buildStandaloneReceiptHtml(job) {
   .r108-total-tag { font-size: calc(16.5px * var(--ps)); font-weight: 900; }
   .platter-sub-paren { font-size: 0.78em; font-weight: 800; }
   .r108-market-blank { white-space: nowrap; }
-  .r108-market-line { display: inline-block; width: 4.5em; border-bottom: 1.5px solid #000; vertical-align: baseline; margin: 0 1px; }
+  .r108-market-line { display: inline-block; width: 2.2em; border-bottom: 1.5px solid #000; vertical-align: baseline; margin: 0 1px; }
   .r108-market-tag { font-size: 0.5em; font-weight: 800; vertical-align: baseline; }
   .r108-dishes td.col-tight { width: 1%; white-space: nowrap; text-align: center; padding: 5px 2px; font-size: calc(16.5px * var(--ps)); font-weight: 900; line-height: 1.28; }
   .r108-dishes td.col-amt { font-size: calc(13.5px * var(--ps)); padding: 5px 2px; text-align: right; letter-spacing: -0.4px; }
@@ -1134,7 +1134,7 @@ server.listen(PORT, '0.0.0.0', async () => {
   const pInfo = await detectWindowsPrinters();
   const ips = getLanIps();
   console.log('==============================================================');
-  console.log(`  龍星餐廳 POS v62 — [${cfg.agentName}] 區網熱備援＋遠端列印主機已啟動！`);
+  console.log(`  龍星餐廳 POS v63 — [${cfg.agentName}] 區網熱備援＋遠端列印主機已啟動！`);
   console.log('==============================================================');
   if (ips.length) {
     ips.forEach(ip => console.log(`  📱 本機區網網址： http://${ip}:${PORT}`));
